@@ -1,4 +1,5 @@
 /* eslint-disable node/prefer-global/process */
+import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import vue from "@vitejs/plugin-vue"
 import fg from "fast-glob"
@@ -43,6 +44,10 @@ export default defineConfig(({
   console.log("isWatch=>", isWatch)
   console.log("distDir=>", distDir)
 
+  // 优先检测 webp 格式，不存在时自动降级至 png 格式
+  const iconFile = existsSync("./icon.webp") ? "./icon.webp" : existsSync("./icon.png") ? "./icon.png" : null
+  const previewFile = existsSync("./preview.webp") ? "./preview.webp" : existsSync("./preview.png") ? "./preview.png" : null
+
   return {
     resolve: {
       alias: {
@@ -58,17 +63,31 @@ export default defineConfig(({
             src: "./README*.md",
             dest: "./",
           },
-          {
-            src: "./icon.png",
-            dest: "./",
-          },
-          {
-            src: "./preview.png",
-            dest: "./",
-          },
+          ...(iconFile
+            ? [{
+                src: iconFile,
+                dest: "./",
+              }]
+            : []),
+          ...(previewFile
+            ? [{
+                src: previewFile,
+                dest: "./",
+              }]
+            : []),
           {
             src: "./plugin.json",
             dest: "./",
+            transform(content: Buffer) {
+              const json = JSON.parse(content.toString())
+              if (iconFile) {
+                json.icon = iconFile.replace("./", "")
+              }
+              if (previewFile) {
+                json.preview = previewFile.replace("./", "")
+              }
+              return JSON.stringify(json, null, 2)
+            },
           },
           {
             src: "./src/i18n/**",
