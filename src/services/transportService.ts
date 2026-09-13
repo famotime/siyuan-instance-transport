@@ -1,4 +1,4 @@
-import type { TargetInstanceConfig, TargetNotebook } from '@/types/transport'
+import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 import { fetchSyncPost } from 'siyuan'
 
 /**
@@ -219,5 +219,149 @@ export class TransportService {
         }),
       }).catch(() => {})
     }
+  }
+
+  /**
+   * 探测指定地址是否为思源笔记实例
+   * @param url 待探测的目标 BaseURL
+   * @param timeoutMs 超时毫秒数，默认 600ms
+   * @param signal 中止信号
+   */
+  public static async checkIsSiyuanInstance(
+    url: string,
+    timeoutMs = 600,
+    signal?: AbortSignal,
+  ): Promise<DiscoveredInstance | null> {
+    const cleanUrl = this.cleanBaseUrl(url)
+    if (!cleanUrl) return null
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+    if (signal) {
+      signal.addEventListener('abort', () => controller.abort(), { once: true })
+    }
+
+    try {
+      const res = await fetch(`${cleanUrl}/api/system/version`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+
+      if (res.ok) {
+        const json = await res.json().catch(() => null)
+        if (json && typeof json === 'object') {
+          // 情况 1：未开启鉴权，直接返回版本号
+          if (json.code === 0 && typeof json.data === 'string') {
+            return {
+              url: cleanUrl,
+              version: json.data,
+              needToken: false,
+              isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
+            }
+          }
+          // 情况 2：开启了鉴权保护，但返回思源标准 JSON 结构（code !== 0 且带 msg）
+          if (json.code !== undefined && json.msg !== undefined) {
+            return {
+              url: cleanUrl,
+              needToken: true,
+              isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
+            }
+          }
+        }
+      }
+    } catch {
+      // 超时或连接拒绝等异常静默跳过
+    } finally {
+      clearTimeout(timer)
+    }
+    return null
+  }
+
+  /**
+   * 梯级自动探测局域网或本机的另一个思源实例
+   * @param signal 中止信号
+   */
+  public static async autoDiscoverInstance(signal?: AbortSignal): Promise<DiscoveredInstance | null> {
+    // 1. 获取当前实例端口与主机信息，用于排除自身
+    const currentPort = window.location.port
+      ? Number(window.location.port)
+      : (window.location.protocol === 'https:' ? 443 : 80)
+    const currentHost = window.location.hostname || '127.0.0.1'
+
+    // 梯级 1：本机常用思源备用端口探测（优先快速命中，<50ms）
+    const localPorts = [6517, 6806, 6807, 6808, 6518, 6809].filter((port) => {
+      // 严格排除当前运行的本实例端口
+      if ((currentHost === '127.0.0.1' || currentHost === 'localhost') && port === currentPort) {
+        return false
+      }
+      return true
+    })
+
+    const localChecks = localPorts.map(port =>
+      this.checkIsSiyuanInstance(`http://127.0.0.1:${port}`, 400, signal),
+    )
+
+    const localResults = await Promise.all(localChecks)
+    const foundLocal = localResults.find(item => item !== null)
+    if (foundLocal) {
+      return foundLocal
+    }
+
+    if (signal?.aborted) return null
+
+    // 梯级 2：同局域网网段探测
+    const candidateSubnets: string[] = []
+    const isPrivateIp = /^(192\.168\.\d+|10\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+)\.\d+$/.test(currentHost)
+    if (isPrivateIp) {
+      const subnetPrefix = currentHost.substring(0, currentHost.lastIndexOf('.') + 1)
+      candidateSubnets.push(subnetPrefix)
+    } else {
+      // 本机开发环境兜底常见家庭局域网网段
+      candidateSubnets.push('192.168.1.', '192.168.0.', '192.168.31.')
+    }
+
+    const lanPorts = [6806, 6517]
+
+    for (const subnet of candidateSubnets) {
+      if (signal?.aborted) return null
+
+      // 生成候选 IP（优先检测 2~254）
+      const ipSuffixes: number[] = []
+      for (let i = 2; i <= 254; i++) {
+        ipSuffixes.push(i)
+      }
+
+      // 分批并发探测，避免瞬间占用过多浏览器连接通道
+      const batchSize = 25
+      for (let b = 0; b < ipSuffixes.length; b += batchSize) {
+        if (signal?.aborted) return null
+
+        const currentBatch = ipSuffixes.slice(b, b + batchSize)
+        const batchTasks: Promise<DiscoveredInstance | null>[] = []
+
+        for (const suffix of currentBatch) {
+          const ip = `${subnet}${suffix}`
+          if (ip === currentHost) continue
+
+          for (const port of lanPorts) {
+            batchTasks.push(
+              this.checkIsSiyuanInstance(`http://${ip}:${port}`, 500, signal),
+            )
+          }
+        }
+
+        const batchResults = await Promise.all(batchTasks)
+        const foundLan = batchResults.find(item => item !== null)
+        if (foundLan) {
+          return foundLan
+        }
+      }
+    }
+
+    return null
   }
 }

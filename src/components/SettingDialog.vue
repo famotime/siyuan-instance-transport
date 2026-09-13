@@ -18,11 +18,28 @@
           />
         </label>
 
+        <!-- 自动探测开关 -->
+        <label class="fn__flex b3-label">
+          <div class="fn__flex-1">
+            <span class="setting-title">自动探测目标实例</span>
+            <div class="b3-label__text">开启后自动搜索局域网或本机的另一个思源实例，无需手动输入地址</div>
+          </div>
+          <span class="fn__space"></span>
+          <input
+            v-model="form.autoDetect"
+            type="checkbox"
+            class="b3-switch fn__flex-center"
+            @change="handleAutoDetectToggle"
+          />
+        </label>
+
         <!-- 目标实例地址 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
             <span class="setting-title">目标实例地址</span>
-            <div class="b3-label__text">目标思源实例监听的 HTTP 地址</div>
+            <div class="b3-label__text">
+              {{ form.autoDetect ? '已开启自动探测，地址由插件自动发现' : '目标思源实例监听的 HTTP 地址' }}
+            </div>
           </div>
           <span class="fn__space"></span>
           <div class="input-with-quick">
@@ -30,10 +47,13 @@
               v-model="form.targetUrl"
               type="text"
               class="b3-text-field fn__flex-center"
+              :class="{ 'is-disabled': form.autoDetect }"
+              :disabled="form.autoDetect"
               placeholder="http://127.0.0.1:6517"
               style="width: 260px;"
             />
-            <div class="quick-ports">
+            <!-- 非自动探测时展示快速端口填充 -->
+            <div v-if="!form.autoDetect" class="quick-ports">
               <span class="quick-label">快速填充:</span>
               <button
                 type="button"
@@ -48,6 +68,19 @@
                 @click="form.targetUrl = 'http://127.0.0.1:6806'"
               >
                 6806
+              </button>
+            </div>
+            <!-- 开启自动探测时展示探测状态与重试按钮 -->
+            <div v-else class="quick-ports">
+              <span v-if="discovering" class="quick-label">🔍 正在探测...</span>
+              <span v-else-if="discoveredVersion" class="quick-label">已发现: {{ discoveredVersion }}</span>
+              <button
+                type="button"
+                class="b3-button b3-button--cancel quick-btn"
+                :disabled="discovering"
+                @click="triggerDiscovery"
+              >
+                {{ discovering ? '探测中' : '重新探测' }}
               </button>
             </div>
           </div>
@@ -149,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 import { TransportService } from '@/services/transportService'
 
@@ -167,10 +200,13 @@ const form = reactive<TargetInstanceConfig>({
 
 const notebooks = ref<TargetNotebook[]>([])
 const testing = ref(false)
+const discovering = ref(false)
+const discoveredVersion = ref('')
 const statusMsg = ref('')
 const statusType = ref<'info' | 'success' | 'error'>('info')
 
 let isInitialized = false
+let currentAbortController: AbortController | null = null
 
 // 触发自动保存
 const emitAutoSave = () => {
@@ -223,12 +259,74 @@ const testAndFetchNotebooks = async () => {
   }
 }
 
+// 触发自动探测局域网/本机思源实例
+const triggerDiscovery = async () => {
+  if (discovering.value) return
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+
+  discovering.value = true
+  statusMsg.value = '正在自动探测局域网中的思源实例...'
+  statusType.value = 'info'
+
+  try {
+    const result = await TransportService.autoDiscoverInstance(currentAbortController.signal)
+    if (result) {
+      form.targetUrl = result.url
+      discoveredVersion.value = result.version ? `v${result.version}` : ''
+      statusMsg.value = `✓ 已自动发现思源实例: ${result.url}${result.version ? ` (v${result.version})` : ''}`
+      statusType.value = 'success'
+
+      if (result.needToken && !form.apiToken) {
+        statusMsg.value = `⚠️ 已发现实例 (${result.url})，对方开启了 API 鉴权，请在下方填写 Token`
+        statusType.value = 'info'
+      } else {
+        // 自动拉取笔记本列表
+        await testAndFetchNotebooks()
+      }
+    } else {
+      statusMsg.value = '⚠️ 未在局域网内探测到其他运行中的思源实例，请确认目标实例已启动'
+      statusType.value = 'error'
+    }
+  } catch (err: any) {
+    if (err.name !== 'AbortError') {
+      statusMsg.value = `探测出错: ${err.message || err}`
+      statusType.value = 'error'
+    }
+  } finally {
+    discovering.value = false
+    emitAutoSave()
+  }
+}
+
+// 自动探测开关状态改变事件
+const handleAutoDetectToggle = async () => {
+  if (form.autoDetect) {
+    await triggerDiscovery()
+  } else {
+    if (currentAbortController) {
+      currentAbortController.abort()
+    }
+    discovering.value = false
+  }
+}
+
 onMounted(async () => {
-  // 初始加载时如果有缓存笔记本，尝试自动拉取一次以确认有效性
-  if (form.targetUrl) {
+  if (form.autoDetect) {
+    await triggerDiscovery()
+  } else if (form.targetUrl) {
+    // 初始加载时如果有缓存配置，尝试拉取一次以确认有效性
     await testAndFetchNotebooks()
   }
   isInitialized = true
+})
+
+onBeforeUnmount(() => {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
 })
 </script>
 
@@ -265,6 +363,13 @@ onMounted(async () => {
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+
+  input.is-disabled,
+  input:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+    background-color: var(--b3-theme-surface-lighter);
+  }
 }
 
 .quick-ports {

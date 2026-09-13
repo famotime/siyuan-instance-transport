@@ -5,6 +5,8 @@
 export interface TargetInstanceConfig {
   /** 目标实例自定义名称，默认为 '目标实例' */
   targetName?: string
+  /** 是否开启自动探测目标实例 */
+  autoDetect: boolean
   /** 目标实例地址，如 http://127.0.0.1:6517 */
   targetUrl: string
   /** 目标实例 API Token（若开启鉴权） */
@@ -33,8 +35,17 @@ export interface TransportItem {
   notebookId?: string
 }
 
+/** 探测到的思源实例信息 */
+export interface DiscoveredInstance {
+  url: string
+  version?: string
+  needToken: boolean
+  isLocal: boolean
+}
+
 export const DEFAULT_CONFIG: TargetInstanceConfig = {
   targetName: '目标实例',
+  autoDetect: false,
   targetUrl: 'http://127.0.0.1:6517',
   apiToken: '',
   targetNotebookId: '',
