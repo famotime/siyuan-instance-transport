@@ -3,7 +3,9 @@
  */
 
 export interface TargetInstanceConfig {
-  /** 目标测试实例地址，如 http://127.0.0.1:6517 */
+  /** 目标实例自定义名称，默认为 '目标实例' */
+  targetName?: string
+  /** 目标实例地址，如 http://127.0.0.1:6517 */
   targetUrl: string
   /** 目标实例 API Token（若开启鉴权） */
   apiToken: string
@@ -32,6 +34,7 @@ export interface TransportItem {
 }
 
 export const DEFAULT_CONFIG: TargetInstanceConfig = {
+  targetName: '目标实例',
   targetUrl: 'http://127.0.0.1:6517',
   apiToken: '',
   targetNotebookId: '',

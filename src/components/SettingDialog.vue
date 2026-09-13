@@ -2,11 +2,27 @@
   <div class="setting-container">
     <div class="setting-content-body">
       <div class="setting-group">
+        <!-- 实例名称 -->
+        <label class="fn__flex b3-label">
+          <div class="fn__flex-1">
+            <span class="setting-title">实例名称</span>
+            <div class="b3-label__text">自定义目标实例显示名称</div>
+          </div>
+          <span class="fn__space"></span>
+          <input
+            v-model="form.targetName"
+            type="text"
+            class="b3-text-field fn__flex-center"
+            placeholder="目标实例"
+            style="width: 260px;"
+          />
+        </label>
+
         <!-- 目标实例地址 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">测试实例地址</span>
-            <div class="b3-label__text">测试实例思源内核监听的 HTTP 地址（例如本地测试库或局域网主机）</div>
+            <span class="setting-title">目标实例地址</span>
+            <div class="b3-label__text">目标思源实例监听的 HTTP 地址</div>
           </div>
           <span class="fn__space"></span>
           <div class="input-with-quick">
@@ -41,7 +57,7 @@
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
             <span class="setting-title">API Token（选填）</span>
-            <div class="b3-label__text">若测试实例开启了 API 鉴权，请填写其“设置 -> 关于 -> API Token”</div>
+            <div class="b3-label__text">若目标实例开启了 API 鉴权，请填写其“设置 -> 鉴权 -> API Token”</div>
           </div>
           <span class="fn__space"></span>
           <input
@@ -57,7 +73,7 @@
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
             <span class="setting-title">目标笔记本</span>
-            <div class="b3-label__text">传送的文档将导入至该测试笔记本中</div>
+            <div class="b3-label__text">传送文档的导入位置</div>
           </div>
           <span class="fn__space"></span>
           <div class="notebook-selection">
@@ -95,11 +111,11 @@
           {{ statusMsg }}
         </div>
 
-        <!-- 选项开关：自动重载测试库文件树 -->
+        <!-- 选项开关：自动重载目标端文件树 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
             <span class="setting-title">传送后自动刷新文件树</span>
-            <div class="b3-label__text">传送完毕后自动触发测试实例的文件树重载，无需手动切窗口刷新</div>
+            <div class="b3-label__text">传送完毕后自动触发目标实例的文件树重载</div>
           </div>
           <span class="fn__space"></span>
           <input
@@ -109,11 +125,11 @@
           />
         </label>
 
-        <!-- 选项开关：测试端推送气泡 -->
+        <!-- 选项开关：目标端推送气泡 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">测试实例弹出到账提示</span>
-            <div class="b3-label__text">传送完毕后在测试实例右下角弹出已接收文档的通知气泡</div>
+            <span class="setting-title">目标实例弹出接收提示</span>
+            <div class="b3-label__text">传送完毕后在目标实例弹出已接收文档的通知气泡</div>
           </div>
           <span class="fn__space"></span>
           <input
@@ -180,7 +196,7 @@ watch(
 // 测试连接并刷新笔记本列表
 const testAndFetchNotebooks = async () => {
   testing.value = true
-  statusMsg.value = '正在连接测试实例...'
+  statusMsg.value = '正在连接目标实例...'
   statusType.value = 'info'
 
   try {
@@ -195,7 +211,7 @@ const testAndFetchNotebooks = async () => {
         form.targetNotebookName = list[0].name
       }
     } else {
-      statusMsg.value = '⚠️ 连接成功，但测试实例中没有打开的笔记本'
+      statusMsg.value = '⚠️ 连接成功，但目标实例中没有打开的笔记本'
       statusType.value = 'error'
     }
   } catch (err: any) {

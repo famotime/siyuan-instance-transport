@@ -6,11 +6,10 @@ import { TransportService } from '@/services/transportService'
 import { DEFAULT_CONFIG, type TargetInstanceConfig } from '@/types/transport'
 import '@/index.scss'
 
-// 注册插件专属 SVG 图标（传送/双向同步风格，支持自适应主题）
-const TRANSPORT_ICON_SVG = `<symbol id="iconInstanceTransport" viewBox="0 0 1024 1024">
-  <path fill="currentColor" d="M725.333333 192H298.666667c-58.88 0-106.666667 47.786667-106.666667 106.666667v426.666666c0 58.88 47.786667 106.666667 106.666667 106.666667h426.666666c58.88 0 106.666667-47.786667 106.666667-106.666667V298.666667c0-58.88-47.786667-106.666667-106.666667-106.666667z m42.666667 533.333333c0 23.466667-19.2 42.666667-42.666667 42.666667H298.666667c-23.466667 0-42.666667-19.2-42.666667-42.666667V298.666667c0-23.466667 19.2-42.666667 42.666667-42.666667h426.666666c23.466667 0 42.666667 19.2 42.666667 42.666667v426.666666z"/>
-  <path fill="currentColor" d="M640 469.333333H384c-17.066667 0-32 14.933333-32 32s14.933333 32 32 32h256c17.066667 0 32-14.933333 32-32s-14.933333-32-32-32z"/>
-  <path fill="currentColor" d="M533.333333 362.666667l106.666667 106.666666c12.8 12.8 32 12.8 44.8 0s12.8-32 0-44.8l-128-128c-12.8-12.8-32-12.8-44.8 0l-128 128c-12.8 12.8-12.8 32 0 44.8 12.8 12.8 32 12.8 44.8 0l104.533333-106.666666z"/>
+// 注册插件专属 SVG 图标（支持自适应主题）
+const TRANSPORT_ICON_SVG = `<symbol id="iconInstanceTransport" viewBox="0 0 170.1 170.1">
+  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M69.2,169.8c-0.9,0-1.8-0.2-2.7-0.6c-2.5-1.1-4.1-3.5-4.1-6.2v-49.8c0-2.1,0.9-4,2.6-5.3c1.6-1.3,3.7-1.7,5.8-1.3l69.4,16.6l14-99.6c0.2-1.6-1.4-2.7-2.8-1.9L24.5,95.2l23.1,5.9c3.3,0.8,5.7,3.8,5.4,7.2c-0.4,4.3-4.4,7-8.4,6L5.1,104.2c-2.7-0.7-4.6-2.9-5-5.6c-0.4-2.7,0.9-5.4,3.3-6.8L159.9,1.1c2.2-1.3,5-1.2,7.2,0.2c2.1,1.4,3.3,4,2.9,6.5l-17.5,124.6c-0.3,1.9-1.3,3.6-2.9,4.7c-1.6,1.1-3.5,1.4-5.4,1l-68.3-16.3v25.6l13.6-12.7c2.5-2.3,6.3-2.8,9-0.7c3.4,2.6,3.5,7.5,0.5,10.3L73.8,168C72.5,169.2,70.9,169.8,69.2,169.8L69.2,169.8z"/>
+  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M69.2,120c-1.6,0-3.2-0.6-4.5-1.7c-2.8-2.5-3-6.8-0.5-9.6l35.9-40.2c2.5-2.8,6.8-3,9.6-0.5c2.8,2.5,3,6.8,0.5,9.6l-35.9,40.2C72.9,119.3,71,120,69.2,120L69.2,120z"/>
 </symbol>`
 
 const STORAGE_NAME = 'transport-config.json'
@@ -62,12 +61,13 @@ export default class InstanceTransportPlugin extends Plugin {
 
     // 3. 注册文档树右键菜单事件（open-menu-doctree）
     this.eventBus.on('open-menu-doctree', ({ detail }) => {
+      const instanceName = this.getTargetName()
       // 单篇文档
       if (detail.type === 'doc' && detail.items && detail.items.length > 0) {
         const item = detail.items[0]
         detail.menu.addItem({
           icon: 'iconInstanceTransport',
-          label: '传送门：传送至测试实例',
+          label: `传送门：传送至${instanceName}`,
           click: async () => {
             await this.handleTransportDoc(item.id)
           },
@@ -78,7 +78,7 @@ export default class InstanceTransportPlugin extends Plugin {
         const docIds = detail.items.map((it: any) => it.id).filter(Boolean)
         detail.menu.addItem({
           icon: 'iconInstanceTransport',
-          label: `传送门：批量传送至测试实例 (${docIds.length} 篇)`,
+          label: `传送门：批量传送至${instanceName} (${docIds.length} 篇)`,
           click: async () => {
             await this.handleTransportDocs(docIds)
           },
@@ -86,10 +86,37 @@ export default class InstanceTransportPlugin extends Plugin {
       }
     })
 
-    // 4. 注册快捷键命令：传送当前打开的文档
+    // 4. 注册文档菜单事件（点击编辑器标题图标或面包屑“更多”）
+    this.eventBus.on('click-editortitleicon', ({ detail }) => {
+      const docId = detail.protyle?.block?.rootID || detail.data?.id
+      if (docId) {
+        detail.menu.addItem({
+          icon: 'iconInstanceTransport',
+          label: `传送门：传送至${this.getTargetName()}`,
+          click: async () => {
+            await this.handleTransportDoc(docId)
+          },
+        })
+      }
+    })
+
+    this.eventBus.on('open-menu-breadcrumbmore', ({ detail }) => {
+      const docId = detail.protyle?.block?.rootID
+      if (docId) {
+        detail.menu.addItem({
+          icon: 'iconInstanceTransport',
+          label: `传送门：传送至${this.getTargetName()}`,
+          click: async () => {
+            await this.handleTransportDoc(docId)
+          },
+        })
+      }
+    })
+
+    // 5. 注册快捷键命令：传送当前打开的文档
     this.addCommand({
       langKey: 'transportCurrentDoc',
-      langText: '传送门：传送当前文档至测试实例',
+      langText: '传送门：传送当前文档至目标实例',
       hotkey: '⌥⇧T',
       execute: async (context: ICommandContext) => {
         let activeDocId = context.protyle?.block?.rootID
@@ -107,7 +134,7 @@ export default class InstanceTransportPlugin extends Plugin {
       },
     })
 
-    // 5. 注册顶栏图标入口：点击调出传送配置面板
+    // 6. 注册顶栏图标入口：点击调出传送配置面板
     this.addTopBar({
       id: 'instance-transport-topbar',
       icon: 'iconInstanceTransport',
@@ -139,6 +166,13 @@ export default class InstanceTransportPlugin extends Plugin {
    */
   async uninstall(): Promise<void> {
     await this.removeData(STORAGE_NAME).catch(() => {})
+  }
+
+  /**
+   * 获取目标实例显示名称（默认为 '目标实例'）
+   */
+  public getTargetName(): string {
+    return (this.config.targetName && this.config.targetName.trim()) || '目标实例'
   }
 
   /**
@@ -203,12 +237,13 @@ export default class InstanceTransportPlugin extends Plugin {
     }
 
     const docTitle = await this.getDocTitle(docId)
-    const targetName = this.config.targetNotebookName || '默认笔记本'
-    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至测试实例 (${targetName})...`, -1, 'info')
+    const instanceName = this.getTargetName()
+    const targetNotebook = this.config.targetNotebookName || '默认笔记本'
+    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至${instanceName} (${targetNotebook})...`, -1, 'info')
 
     try {
       await TransportService.transportDoc(docId, docTitle, this.config)
-      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至测试实例！`, 4000, 'info')
+      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至${instanceName}！`, 4000, 'info')
     } catch (err: any) {
       console.error('传送文档出错:', err)
       showMessage(`✗ [传送门] 传送失败: ${err.message || err}`, 6000, 'error')
@@ -229,16 +264,17 @@ export default class InstanceTransportPlugin extends Plugin {
       return
     }
 
-    const targetName = this.config.targetNotebookName || '默认笔记本'
+    const instanceName = this.getTargetName()
+    const targetNotebook = this.config.targetNotebookName || '默认笔记本'
     const notifyId = showMessage(
-      `[传送门] 正在批量传送 ${docIds.length} 篇文档至测试实例 (${targetName})...`,
+      `[传送门] 正在批量传送 ${docIds.length} 篇文档至${instanceName} (${targetNotebook})...`,
       -1,
       'info',
     )
 
     try {
       await TransportService.transportDocs(docIds, this.config)
-      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至测试实例！`, 4000, 'info')
+      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至${instanceName}！`, 4000, 'info')
     } catch (err: any) {
       console.error('批量传送文档出错:', err)
       showMessage(`✗ [传送门] 批量传送失败: ${err.message || err}`, 6000, 'error')
@@ -255,7 +291,7 @@ export default class InstanceTransportPlugin extends Plugin {
    */
   private checkConfigured(): boolean {
     if (!this.config.targetUrl || !this.config.targetNotebookId) {
-      showMessage('传送门尚未完成设置，请先配置测试实例地址及目标笔记本', 5000, 'error')
+      showMessage('传送门尚未完成设置，请先配置目标实例地址及目标笔记本', 5000, 'error')
       this.openSetting()
       return false
     }

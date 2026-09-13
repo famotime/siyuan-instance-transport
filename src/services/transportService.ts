@@ -32,7 +32,7 @@ export class TransportService {
   ): Promise<TargetNotebook[]> {
     const cleanUrl = this.cleanBaseUrl(baseUrl)
     if (!cleanUrl) {
-      throw new Error('测试实例服务地址不能为空')
+      throw new Error('目标实例服务地址不能为空')
     }
 
     try {
@@ -66,7 +66,7 @@ export class TransportService {
         }))
     } catch (err: any) {
       if (err.name === 'TypeError' && err.message.includes('fetch')) {
-        throw new Error(`无法连接至测试实例 (${cleanUrl})，请确认测试实例已启动且端口正确`)
+        throw new Error(`无法连接至目标实例 (${cleanUrl})，请确认目标实例已启动且端口正确`)
       }
       throw err
     }
@@ -82,16 +82,16 @@ export class TransportService {
   ): Promise<void> {
     const cleanUrl = this.cleanBaseUrl(config.targetUrl)
     if (!cleanUrl) {
-      throw new Error('未配置目标测试实例地址，请在插件设置中填写')
+      throw new Error('未配置目标实例地址，请在插件设置中填写')
     }
     if (!config.targetNotebookId) {
       throw new Error('未配置目标笔记本，请在插件设置中选择默认目标笔记本')
     }
 
-    // 1. 在当前正式库实例触发导出为 .sy.zip
+    // 1. 在当前实例触发导出为 .sy.zip
     const exportRes = await fetchSyncPost('/api/export/exportSY', { id: docId })
     if (exportRes.code !== 0 || !exportRes.data?.zip) {
-      throw new Error(`正式库导出文档失败: ${exportRes.msg || '未知错误'}`)
+      throw new Error(`导出文档失败: ${exportRes.msg || '未知错误'}`)
     }
 
     // 2. 获取内核导出的临时 zip 文件的二进制流
@@ -102,7 +102,7 @@ export class TransportService {
     }
     const zipBlob = await fileRes.blob()
 
-    // 3. 构造 FormData 并上传至测试实例的 /api/import/importSY
+    // 3. 构造 FormData 并上传至目标实例的 /api/import/importSY
     const formData = new FormData()
     const safeTitle = (docTitle || 'document').replace(/[\\/:*?"<>|]/g, '_')
     formData.append('file', zipBlob, `${safeTitle}.sy.zip`)
@@ -116,12 +116,12 @@ export class TransportService {
     })
 
     if (!importRes.ok) {
-      throw new Error(`上传测试库失败: HTTP ${importRes.status}`)
+      throw new Error(`上传目标库失败: HTTP ${importRes.status}`)
     }
 
     const importJson = await importRes.json()
     if (importJson.code !== 0) {
-      throw new Error(`测试库导入失败: ${importJson.msg || '未知错误'}`)
+      throw new Error(`目标库导入失败: ${importJson.msg || '未知错误'}`)
     }
 
     // 4. 联动优化：重载目标端文件树并推送消息提示
@@ -142,16 +142,16 @@ export class TransportService {
 
     const cleanUrl = this.cleanBaseUrl(config.targetUrl)
     if (!cleanUrl) {
-      throw new Error('未配置目标测试实例地址，请在插件设置中填写')
+      throw new Error('未配置目标实例地址，请在插件设置中填写')
     }
     if (!config.targetNotebookId) {
       throw new Error('未配置目标笔记本，请在插件设置中选择默认目标笔记本')
     }
 
-    // 1. 在当前正式库实例触发批量导出
+    // 1. 在当前实例触发批量导出
     const exportRes = await fetchSyncPost('/api/export/exportSYs', { ids: docIds })
     if (exportRes.code !== 0 || !exportRes.data?.zip) {
-      throw new Error(`正式库批量导出文档失败: ${exportRes.msg || '未知错误'}`)
+      throw new Error(`批量导出文档失败: ${exportRes.msg || '未知错误'}`)
     }
 
     // 2. 获取内核导出的临时 zip 文件的二进制流
@@ -162,7 +162,7 @@ export class TransportService {
     }
     const zipBlob = await fileRes.blob()
 
-    // 3. 构造 FormData 并上传至测试实例
+    // 3. 构造 FormData 并上传至目标实例
     const formData = new FormData()
     formData.append('file', zipBlob, `batch_docs_${Date.now()}.sy.zip`)
     formData.append('notebook', config.targetNotebookId)
@@ -175,12 +175,12 @@ export class TransportService {
     })
 
     if (!importRes.ok) {
-      throw new Error(`上传测试库失败: HTTP ${importRes.status}`)
+      throw new Error(`上传目标库失败: HTTP ${importRes.status}`)
     }
 
     const importJson = await importRes.json()
     if (importJson.code !== 0) {
-      throw new Error(`测试库导入失败: ${importJson.msg || '未知错误'}`)
+      throw new Error(`目标库导入失败: ${importJson.msg || '未知错误'}`)
     }
 
     // 4. 联动优化：重载目标端文件树并推送消息提示

@@ -62,20 +62,22 @@ Moving a real document from your main workspace to a test instance used to be a 
 ### Step 1: Configure Target Instance
 
 1. Click the **"Instance Transport" icon** on the SiYuan top bar.
-2. Enter the **Test Instance URL** (e.g., `http://127.0.0.1:6517` or LAN IP).
-3. (Optional) Enter the **API Token** if your target instance has authentication enabled.
-4. Click **"Test Connection & Refresh Notebooks"** to fetch available notebooks.
-5. Select the **Target Notebook** from the dropdown and click **"Save Config"**.
+2. (Optional) Enter an **Instance Name** (e.g., `Sandbox`, `Home NAS`; defaults to `Target Instance` if empty).
+3. Enter the **Target Instance URL** (e.g., `http://127.0.0.1:6517` or LAN IP).
+4. (Optional) Enter the **API Token** if your target instance has authentication enabled.
+5. Click **"Test Connection & Refresh Notebooks"** to fetch available notebooks.
+6. Select the **Target Notebook** from the dropdown list.
 
 ![Setting Preview](./preview.png)
 
 ### Step 2: Transport Documents
 
-Transport documents via your preferred method:
+Transport documents via your preferred method (the instance name in context menus automatically reflects your custom setting):
 
-- **Method A (Single Doc)**: Right-click the document in the filetree ➔ select **"Transport to Test Instance"**.
-- **Method B (Batch Docs)**: Multi-select documents in the filetree ➔ right-click and select **"Batch Transport to Test Instance"**.
-- **Method C (Hotkey)**: While editing a document ➔ press `Alt + Shift + T` (macOS: `⌥ ⇧ T`).
+- **Method A (Single Doc)**: Right-click the document in the filetree ➔ select **"Transport to <Instance Name>"**.
+- **Method B (Batch Docs)**: Multi-select documents in the filetree ➔ right-click and select **"Batch Transport to <Instance Name>"**.
+- **Method C (Doc Menu)**: Click the document icon or breadcrumb "More" menu on top of the editor ➔ select **"Transport to <Instance Name>"**.
+- **Method D (Hotkey)**: While editing a document ➔ press `Alt + Shift + T` (macOS: `⌥ ⇧ T`).
 
 ### Step 3: Check Destination
 
@@ -87,7 +89,8 @@ Once transported, a success alert will appear, and the target instance will auto
 
 | Setting | Description | Default |
 | :--- | :--- | :--- |
-| **Test Instance URL** | HTTP address where the target SiYuan kernel is listening | `http://127.0.0.1:6517` |
+| **Instance Name** | Custom display name for the target instance in menus and alerts | `Target Instance` |
+| **Target Instance URL** | HTTP address where the target SiYuan kernel is listening | `http://127.0.0.1:6517` |
 | **API Token** | Target instance auth token (Found in target's "Settings -> About -> API Token") | Empty |
 | **Target Notebook** | Destination notebook where transported documents will land | None (Required) |
 | **Auto Reload Filetree** | Automatically reloads filetree on target instance after transfer | `Enabled` |
@@ -106,7 +109,7 @@ Once transported, a success alert will appear, and the target instance will auto
 > The plugin uses SiYuan's standard package mechanism (`.sy.zip`), ensuring all images, PDFs, and assets referenced by the document are packaged and restored faithfully.
 
 ### Q3: How do I customize the hotkey?
-> Go to SiYuan `Settings ➔ Hotkeys ➔ Plugin Hotkeys`, find **"Transport Current Document to Test Instance"**, and customize it.
+> Go to SiYuan `Settings ➔ Hotkeys ➔ Plugin Hotkeys`, find **"Transport Current Document to Target Instance"**, and customize it.
 
 ---
 
