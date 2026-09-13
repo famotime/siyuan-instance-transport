@@ -15,6 +15,8 @@ export interface TargetInstanceConfig {
   targetNotebookId: string
   /** 目标笔记本名称（展示缓存） */
   targetNotebookName?: string
+  /** 目标保存路径，如 /接收目录 */
+  targetPath?: string
   /** 传输后自动重载目标端文件树 */
   autoReloadTree: boolean
   /** 传输后向目标端推送通知气泡 */
@@ -35,6 +37,13 @@ export interface TransportItem {
   notebookId?: string
 }
 
+/** 目标实例存储路径信息 */
+export interface TargetPathInfo {
+  hpath: string
+  targetID: string
+  importToPath: string
+}
+
 /** 探测到的思源实例信息 */
 export interface DiscoveredInstance {
   url: string
@@ -50,6 +59,7 @@ export const DEFAULT_CONFIG: TargetInstanceConfig = {
   apiToken: '',
   targetNotebookId: '',
   targetNotebookName: '',
+  targetPath: '/',
   autoReloadTree: true,
   remoteNotify: true,
 }

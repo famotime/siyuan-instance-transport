@@ -18,41 +18,38 @@
           />
         </label>
 
-        <!-- 自动探测开关 -->
-        <label class="fn__flex b3-label">
-          <div class="fn__flex-1">
-            <span class="setting-title">自动探测目标实例</span>
-            <div class="b3-label__text">开启后自动搜索局域网或本机的另一个思源实例，无需手动输入地址</div>
-          </div>
-          <span class="fn__space"></span>
-          <input
-            v-model="form.autoDetect"
-            type="checkbox"
-            class="b3-switch fn__flex-center"
-            @change="handleAutoDetectToggle"
-          />
-        </label>
-
         <!-- 目标实例地址 -->
-        <label class="fn__flex b3-label">
+        <div class="fn__flex b3-label">
           <div class="fn__flex-1">
             <span class="setting-title">目标实例地址</span>
             <div class="b3-label__text">
-              {{ form.autoDetect ? '已开启自动探测，地址由插件自动发现' : '目标思源实例监听的 HTTP 地址' }}
+              {{ form.autoDetect ? '已开启自动探测，可从发现的实例中选择发送目标' : '目标思源实例监听的 HTTP 地址' }}
             </div>
           </div>
           <span class="fn__space"></span>
-          <div class="input-with-quick">
-            <input
-              v-model="form.targetUrl"
-              type="text"
-              class="b3-text-field fn__flex-center"
-              :class="{ 'is-disabled': form.autoDetect }"
-              :disabled="form.autoDetect"
-              placeholder="http://127.0.0.1:6517"
-              style="width: 260px;"
-            />
-            <!-- 非自动探测时展示快速端口填充 -->
+          <div class="target-url-wrapper">
+            <!-- 输入框与后置自动探测开关 -->
+            <div class="url-input-row">
+              <input
+                v-model="form.targetUrl"
+                type="text"
+                class="b3-text-field fn__flex-center url-input"
+                :class="{ 'is-disabled': form.autoDetect }"
+                :disabled="form.autoDetect"
+                placeholder="http://127.0.0.1:6517"
+              />
+              <label class="auto-detect-inline" title="开启后自动探测局域网或本机思源实例">
+                <input
+                  v-model="form.autoDetect"
+                  type="checkbox"
+                  class="b3-switch fn__flex-center"
+                  @change="handleAutoDetectToggle"
+                />
+                <span class="switch-label">自动探测</span>
+              </label>
+            </div>
+
+            <!-- 未开启自动探测：展示快速端口填充 -->
             <div v-if="!form.autoDetect" class="quick-ports">
               <span class="quick-label">快速填充:</span>
               <button
@@ -70,21 +67,78 @@
                 6806
               </button>
             </div>
-            <!-- 开启自动探测时展示探测状态与重试按钮 -->
-            <div v-else class="quick-ports">
-              <span v-if="discovering" class="quick-label">🔍 正在探测...</span>
-              <span v-else-if="discoveredVersion" class="quick-label">已发现: {{ discoveredVersion }}</span>
+
+            <!-- 开启自动探测：展示探测状态与醒目的重新探测按钮 -->
+            <div v-else class="discovery-status-bar">
+              <div class="discovery-status-info">
+                <span v-if="discovering" class="quick-label">🔍 正在探测实例...</span>
+                <span v-else-if="!hasTriggeredDiscovery" class="quick-label">
+                  {{ form.targetUrl ? `当前目标: ${form.targetUrl}` : '请点击重新探测' }}
+                </span>
+                <span v-else-if="discoveredInstances.length === 0" class="quick-label">未探测到可用实例</span>
+                <span v-else-if="discoveredInstances.length === 1" class="quick-label">
+                  已自动选定: {{ discoveredInstances[0].url }}{{ discoveredInstances[0].version ? ` (v${discoveredInstances[0].version})` : '' }}
+                </span>
+                <span v-else class="quick-label">
+                  已发现 {{ discoveredInstances.length }} 个可用实例
+                </span>
+              </div>
+
               <button
                 type="button"
-                class="b3-button b3-button--cancel quick-btn"
+                class="b3-button discovery-btn"
+                :class="{ 'is-discovering': discovering }"
                 :disabled="discovering"
+                title="重新扫描局域网及本机可用的思源实例"
                 @click="triggerDiscovery"
               >
-                {{ discovering ? '探测中' : '重新探测' }}
+                <svg
+                  class="discovery-btn-icon"
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  fill="currentColor"
+                >
+                  <path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41zm-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9z"/>
+                  <path fill-rule="evenodd" d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z"/>
+                </svg>
+                <span>{{ discovering ? '探测中...' : '重新探测' }}</span>
               </button>
             </div>
+
+            <!-- 探测到多个实例时：展示候选列表让用户选择发送目标 -->
+            <div
+              v-if="form.autoDetect && discoveredInstances.length > 1"
+              class="multi-instance-box"
+            >
+              <div class="box-header">
+                🎯 探测到多个实例，请选择发送目标：
+              </div>
+              <div class="instance-list">
+                <div
+                  v-for="item in discoveredInstances"
+                  :key="item.url"
+                  class="instance-item"
+                  :class="{ 'is-selected': form.targetUrl === item.url }"
+                  @click="selectTargetInstance(item)"
+                >
+                  <input
+                    type="radio"
+                    :checked="form.targetUrl === item.url"
+                    name="targetInstanceRadio"
+                    class="b3-radio"
+                  />
+                  <span class="item-url">{{ item.url }}</span>
+                  <span class="badge" :class="item.isLocal ? 'badge-local' : 'badge-lan'">
+                    {{ item.isLocal ? '本机' : '局域网' }}
+                  </span>
+                  <span v-if="item.version" class="badge badge-version">v{{ item.version }}</span>
+                  <span v-if="item.needToken" class="badge badge-token">需Token</span>
+                </div>
+              </div>
+            </div>
           </div>
-        </label>
+        </div>
 
         <!-- API Token -->
         <label class="fn__flex b3-label">
@@ -102,28 +156,35 @@
           />
         </label>
 
-        <!-- 连通性测试与笔记本拉取 -->
+        <!-- 目标路径：笔记本选择与保存路径输入 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">目标笔记本</span>
-            <div class="b3-label__text">传送文档的导入位置</div>
+            <span class="setting-title">目标路径</span>
+            <div class="b3-label__text">传送文档的目标笔记本及保存路径（如：/接收目录，若路径不存在将自动按层级创建）</div>
           </div>
           <span class="fn__space"></span>
-          <div class="notebook-selection">
-            <select
-              v-model="form.targetNotebookId"
-              class="b3-select fn__flex-center"
-              style="width: 260px;"
-            >
-              <option value="" disabled>请选择目标笔记本</option>
-              <option
-                v-for="nb in notebooks"
-                :key="nb.id"
-                :value="nb.id"
+          <div class="path-selection">
+            <div class="path-input-group">
+              <select
+                v-model="form.targetNotebookId"
+                class="b3-select fn__flex-center notebook-select"
               >
-                {{ nb.name }}
-              </option>
-            </select>
+                <option value="" disabled>选择笔记本</option>
+                <option
+                  v-for="nb in notebooks"
+                  :key="nb.id"
+                  :value="nb.id"
+                >
+                  {{ nb.name }}
+                </option>
+              </select>
+              <input
+                v-model="form.targetPath"
+                type="text"
+                class="b3-text-field fn__flex-center path-input"
+                placeholder="如: /接收目录"
+              />
+            </div>
             <button
               type="button"
               class="b3-button b3-button--outline test-btn"
@@ -183,7 +244,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { TargetInstanceConfig, TargetNotebook } from '@/types/transport'
+import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 import { TransportService } from '@/services/transportService'
 
 const props = defineProps<{
@@ -198,12 +259,25 @@ const form = reactive<TargetInstanceConfig>({
   ...props.initialConfig,
 })
 
-const notebooks = ref<TargetNotebook[]>([])
+// 若初始配置已指定笔记本，预填充至选项列表避免下拉框空白
+const notebooks = ref<TargetNotebook[]>(
+  props.initialConfig.targetNotebookId
+    ? [
+        {
+          id: props.initialConfig.targetNotebookId,
+          name: props.initialConfig.targetNotebookName || '已保存笔记本',
+          closed: false,
+        },
+      ]
+    : [],
+)
 const testing = ref(false)
 const discovering = ref(false)
-const discoveredVersion = ref('')
+const discoveredInstances = ref<DiscoveredInstance[]>([])
 const statusMsg = ref('')
 const statusType = ref<'info' | 'success' | 'error'>('info')
+// 记录用户当前弹窗会话内是否主动触发过探测
+const hasTriggeredDiscovery = ref(false)
 
 let isInitialized = false
 let currentAbortController: AbortController | null = null
@@ -241,8 +315,11 @@ const testAndFetchNotebooks = async () => {
     if (list.length > 0) {
       statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本`
       statusType.value = 'success'
-      // 若当前选择的 ID 不在列表中，默认选中第一个
-      if (!list.some(item => item.id === form.targetNotebookId)) {
+      // 若当前选择的 ID 在列表中，同步其最新名称；若不在，默认选中第一个
+      const matched = list.find(item => item.id === form.targetNotebookId)
+      if (matched) {
+        form.targetNotebookName = matched.name
+      } else {
         form.targetNotebookId = list[0].id
         form.targetNotebookName = list[0].name
       }
@@ -268,27 +345,58 @@ const triggerDiscovery = async () => {
   currentAbortController = new AbortController()
 
   discovering.value = true
-  statusMsg.value = '正在自动探测局域网中的思源实例...'
+  hasTriggeredDiscovery.value = true
+  statusMsg.value = '正在自动探测局域网与本机思源实例...'
   statusType.value = 'info'
+  discoveredInstances.value = []
 
   try {
-    const result = await TransportService.autoDiscoverInstance(currentAbortController.signal)
-    if (result) {
-      form.targetUrl = result.url
-      discoveredVersion.value = result.version ? `v${result.version}` : ''
-      statusMsg.value = `✓ 已自动发现思源实例: ${result.url}${result.version ? ` (v${result.version})` : ''}`
+    const list = await TransportService.autoDiscoverInstances(
+      currentAbortController.signal,
+      (item) => {
+        // 实时追加新发现的实例
+        if (!discoveredInstances.value.some(inst => inst.url === item.url)) {
+          discoveredInstances.value.push(item)
+          // 若当前尚未选定 targetUrl，或仅发现首个实例时，自动临时选定
+          if (!form.targetUrl || discoveredInstances.value.length === 1) {
+            form.targetUrl = item.url
+          }
+        }
+      },
+    )
+
+    discoveredInstances.value = list
+
+    if (list.length === 0) {
+      statusMsg.value = '⚠️ 未在局域网内探测到其他运行中的思源实例，请确认目标实例已启动'
+      statusType.value = 'error'
+    } else if (list.length === 1) {
+      const target = list[0]
+      form.targetUrl = target.url
+      statusMsg.value = `✓ 已自动发现思源实例: ${target.url}${target.version ? ` (v${target.version})` : ''}`
       statusType.value = 'success'
 
-      if (result.needToken && !form.apiToken) {
-        statusMsg.value = `⚠️ 已发现实例 (${result.url})，对方开启了 API 鉴权，请在下方填写 Token`
+      if (target.needToken && !form.apiToken) {
+        statusMsg.value = `⚠️ 已发现实例 (${target.url})，对方开启了 API 鉴权，请在下方填写 Token`
         statusType.value = 'info'
       } else {
-        // 自动拉取笔记本列表
         await testAndFetchNotebooks()
       }
     } else {
-      statusMsg.value = '⚠️ 未在局域网内探测到其他运行中的思源实例，请确认目标实例已启动'
-      statusType.value = 'error'
+      // 探测到多个实例
+      statusMsg.value = `✓ 探测到 ${list.length} 个可用思源实例，请在上方选择发送目标`
+      statusType.value = 'info'
+
+      // 若当前已选的目标地址在发现列表中，保持并测试刷新笔记本
+      const currentMatched = list.find(it => it.url === form.targetUrl)
+      if (currentMatched) {
+        if (!currentMatched.needToken || form.apiToken) {
+          await testAndFetchNotebooks()
+        }
+      } else {
+        // 否则默认选中第 1 个并拉取笔记本
+        await selectTargetInstance(list[0])
+      }
     }
   } catch (err: any) {
     if (err.name !== 'AbortError') {
@@ -301,6 +409,20 @@ const triggerDiscovery = async () => {
   }
 }
 
+// 用户手动选择某个探测到的实例作为发送目标
+const selectTargetInstance = async (item: DiscoveredInstance) => {
+  form.targetUrl = item.url
+  if (item.needToken && !form.apiToken) {
+    statusMsg.value = `⚠️ 目标实例 (${item.url}) 开启了 API 鉴权，请在下方填写 Token`
+    statusType.value = 'info'
+  } else {
+    statusMsg.value = `✓ 已选择目标实例: ${item.url}${item.version ? ` (v${item.version})` : ''}，正在拉取笔记本...`
+    statusType.value = 'info'
+    await testAndFetchNotebooks()
+  }
+  emitAutoSave()
+}
+
 // 自动探测开关状态改变事件
 const handleAutoDetectToggle = async () => {
   if (form.autoDetect) {
@@ -310,16 +432,12 @@ const handleAutoDetectToggle = async () => {
       currentAbortController.abort()
     }
     discovering.value = false
+    discoveredInstances.value = []
   }
 }
 
-onMounted(async () => {
-  if (form.autoDetect) {
-    await triggerDiscovery()
-  } else if (form.targetUrl) {
-    // 初始加载时如果有缓存配置，尝试拉取一次以确认有效性
-    await testAndFetchNotebooks()
-  }
+onMounted(() => {
+  // 打开设置页时，默认保持上一次的配置，不重新发起探测
   isInitialized = true
 })
 
@@ -358,26 +476,58 @@ onBeforeUnmount(() => {
   color: var(--b3-theme-on-surface);
 }
 
-.input-with-quick {
+.target-url-wrapper {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
 
-  input.is-disabled,
-  input:disabled {
-    opacity: 0.65;
-    cursor: not-allowed;
-    background-color: var(--b3-theme-surface-lighter);
+  .url-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    .url-input {
+      width: 200px;
+
+      &.is-disabled,
+      &:disabled {
+        opacity: 0.7;
+        cursor: not-allowed;
+        background-color: var(--b3-theme-surface-lighter);
+      }
+    }
+
+    .auto-detect-inline {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      user-select: none;
+      margin: 0;
+
+      .switch-label {
+        font-size: 12px;
+        color: var(--b3-theme-on-surface);
+        white-space: nowrap;
+      }
+    }
   }
 }
 
 .quick-ports {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font-size: 12px;
   color: var(--b3-theme-on-surface-light);
+
+  .quick-label {
+    max-width: 250px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 
   .quick-btn {
     padding: 1px 6px;
@@ -388,11 +538,191 @@ onBeforeUnmount(() => {
   }
 }
 
-.notebook-selection {
+.discovery-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 320px;
+  gap: 8px;
+  box-sizing: border-box;
+
+  .discovery-status-info {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+
+    .quick-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      color: var(--b3-theme-on-surface);
+    }
+  }
+
+  .discovery-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    border-radius: 4px;
+    cursor: pointer;
+    background-color: var(--b3-theme-primary);
+    color: var(--b3-theme-on-primary);
+    border: 1px solid var(--b3-theme-primary);
+    transition: all 0.15s ease-in-out;
+    flex-shrink: 0;
+
+    &:hover:not(:disabled) {
+      opacity: 0.9;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+      transform: translateY(-1px);
+    }
+
+    &:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .discovery-btn-icon {
+      flex-shrink: 0;
+    }
+
+    &.is-discovering .discovery-btn-icon {
+      animation: sy-spin 1s linear infinite;
+    }
+  }
+}
+
+@keyframes sy-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.multi-instance-box {
+  width: 100%;
+  max-width: 320px;
+  margin-top: 4px;
+  padding: 8px;
+  background-color: var(--b3-theme-surface);
+  border: 1px solid var(--b3-theme-surface-lighter);
+  border-radius: 4px;
+  box-sizing: border-box;
+
+  .box-header {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--b3-theme-primary);
+    margin-bottom: 6px;
+    text-align: left;
+  }
+
+  .instance-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 130px;
+    overflow-y: auto;
+  }
+
+  .instance-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    background-color: var(--b3-theme-background);
+    border: 1px solid transparent;
+    transition: all 0.15s ease;
+
+    &:hover {
+      background-color: var(--b3-theme-surface-lighter);
+    }
+
+    &.is-selected {
+      border-color: var(--b3-theme-primary);
+      background-color: rgba(66, 133, 244, 0.08);
+    }
+
+    .b3-radio {
+      cursor: pointer;
+      margin: 0;
+    }
+
+    .item-url {
+      flex: 1;
+      font-family: var(--b3-font-family-code);
+      color: var(--b3-theme-on-surface);
+      word-break: break-all;
+      text-align: left;
+    }
+
+    .badge {
+      padding: 1px 4px;
+      font-size: 10px;
+      border-radius: 3px;
+      line-height: 1.2;
+      white-space: nowrap;
+
+      &.badge-local {
+        background-color: rgba(40, 167, 69, 0.15);
+        color: #28a745;
+      }
+
+      &.badge-lan {
+        background-color: rgba(0, 123, 255, 0.15);
+        color: #007bff;
+      }
+
+      &.badge-version {
+        background-color: var(--b3-theme-surface-lighter);
+        color: var(--b3-theme-on-surface-light);
+      }
+
+      &.badge-token {
+        background-color: rgba(255, 193, 7, 0.2);
+        color: #d39e00;
+      }
+    }
+  }
+}
+
+.path-selection {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
+
+  .path-input-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    .notebook-select {
+      width: 125px;
+    }
+
+    .path-input {
+      width: 135px;
+    }
+  }
 
   .test-btn {
     height: 28px;

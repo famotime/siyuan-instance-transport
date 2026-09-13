@@ -239,11 +239,14 @@ export default class InstanceTransportPlugin extends Plugin {
     const docTitle = await this.getDocTitle(docId)
     const instanceName = this.getTargetName()
     const targetNotebook = this.config.targetNotebookName || '默认笔记本'
-    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至${instanceName} (${targetNotebook})...`, -1, 'info')
+    const targetPath = TransportService.normalizePath(this.config.targetPath)
+    const targetLocation = targetPath === '/' ? targetNotebook : `${targetNotebook}${targetPath}`
+    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至${instanceName} (${targetLocation})...`, -1, 'info')
 
     try {
-      await TransportService.transportDoc(docId, docTitle, this.config)
-      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至${instanceName}！`, 4000, 'info')
+      const finalHPath = await TransportService.transportDoc(docId, docTitle, this.config)
+      const fullLocation = `${targetNotebook}${finalHPath}`
+      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至 ${instanceName}\n保存位置: ${fullLocation}`, 6000, 'info')
     } catch (err: any) {
       console.error('传送文档出错:', err)
       showMessage(`✗ [传送门] 传送失败: ${err.message || err}`, 6000, 'error')
@@ -266,15 +269,18 @@ export default class InstanceTransportPlugin extends Plugin {
 
     const instanceName = this.getTargetName()
     const targetNotebook = this.config.targetNotebookName || '默认笔记本'
+    const targetPath = TransportService.normalizePath(this.config.targetPath)
+    const targetLocation = targetPath === '/' ? targetNotebook : `${targetNotebook}${targetPath}`
     const notifyId = showMessage(
-      `[传送门] 正在批量传送 ${docIds.length} 篇文档至${instanceName} (${targetNotebook})...`,
+      `[传送门] 正在批量传送 ${docIds.length} 篇文档至${instanceName} (${targetLocation})...`,
       -1,
       'info',
     )
 
     try {
-      await TransportService.transportDocs(docIds, this.config)
-      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至${instanceName}！`, 4000, 'info')
+      const finalHPath = await TransportService.transportDocs(docIds, this.config)
+      const fullLocation = `${targetNotebook}${finalHPath}`
+      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${instanceName}\n保存位置: ${fullLocation}`, 6000, 'info')
     } catch (err: any) {
       console.error('批量传送文档出错:', err)
       showMessage(`✗ [传送门] 批量传送失败: ${err.message || err}`, 6000, 'error')
