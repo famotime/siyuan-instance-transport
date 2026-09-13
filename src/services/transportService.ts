@@ -762,26 +762,15 @@ export class TransportService {
     }
     const zipBlob = await fileRes.blob()
 
-    // 3. 构造 FormData 并上传至目标实例
-    const formData = new FormData()
-    formData.append('file', zipBlob, `batch_docs_${Date.now()}.sy.zip`)
-    formData.append('notebook', config.targetNotebookId)
-    formData.append('toPath', targetInfo.importToPath)
-
-    const importRes = await fetch(`${cleanUrl}/api/import/importSY`, {
-      method: 'POST',
-      headers: this.createHeaders(config.apiToken),
-      body: formData,
-    })
-
-    if (!importRes.ok) {
-      throw new Error(`上传目标库失败: HTTP ${importRes.status}`)
-    }
-
-    const importJson = await importRes.json()
-    if (importJson.code !== 0) {
-      throw new Error(`目标库导入失败: ${importJson.msg || '未知错误'}`)
-    }
+    // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理）
+    await this.uploadSYToTarget(
+      cleanUrl,
+      config.apiToken,
+      zipBlob,
+      `batch_docs_${Date.now()}.sy.zip`,
+      config.targetNotebookId,
+      targetInfo.importToPath,
+    )
 
     // 4. 若目标保存位置不是根节点，解析目标端真正新生成的所有文档 ID 并批量移动
     if (targetInfo.targetID && targetInfo.targetID !== config.targetNotebookId) {
@@ -829,31 +818,20 @@ export class TransportService {
     titleDesc: string,
     finalHPath?: string,
   ): Promise<void> {
-    const headers = {
-      'Content-Type': 'application/json',
-      ...this.createHeaders(config.apiToken),
-    }
+    const headers = this.createHeaders(config.apiToken)
 
     // 仅无感刷新目标端文件树，避免 reloadUI 触发整体界面重载/闪烁
     if (config.autoReloadTree) {
-      fetch(`${cleanUrl}/api/ui/reloadFiletree`, {
-        method: 'POST',
-        headers,
-        body: '{}',
-      }).catch(() => {})
+      this.postToTarget(cleanUrl, '/api/ui/reloadFiletree', {}, headers).catch(() => {})
     }
 
     if (config.remoteNotify) {
       const notebookName = config.targetNotebookName || '默认笔记本'
       const fullLocation = finalHPath ? `${notebookName}${finalHPath}` : `${notebookName}${config.targetPath || '/'}`
-      fetch(`${cleanUrl}/api/notification/pushMsg`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          msg: `已接收传送文档：《${titleDesc}》\n保存位置：${fullLocation}`,
-          timeout: 7000,
-        }),
-      }).catch(() => {})
+      this.postToTarget(cleanUrl, '/api/notification/pushMsg', {
+        msg: `已接收传送文档：《${titleDesc}》\n保存位置：${fullLocation}`,
+        timeout: 7000,
+      }, headers).catch(() => {})
     }
   }
 
@@ -871,48 +849,38 @@ export class TransportService {
     const cleanUrl = this.cleanBaseUrl(url)
     if (!cleanUrl) return null
 
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort(), { once: true })
-    }
-
     try {
-      const res = await fetch(`${cleanUrl}/api/system/version`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-        signal: controller.signal,
-      })
-      clearTimeout(timer)
+      const res = await this.postToTarget(
+        cleanUrl,
+        '/api/system/version',
+        {},
+        {},
+        timeoutMs,
+        signal,
+      )
 
-      if (res.ok) {
-        const json = await res.json().catch(() => null)
-        if (json && typeof json === 'object') {
-          // 情况 1：未开启鉴权，直接返回版本号
-          if (json.code === 0 && typeof json.data === 'string') {
-            return {
-              url: cleanUrl,
-              version: json.data,
-              needToken: false,
-              isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
-            }
+      if (res.ok && res.data && typeof res.data === 'object') {
+        const json = res.data
+        // 情况 1：未开启鉴权，直接返回版本号
+        if (json.code === 0 && typeof json.data === 'string') {
+          return {
+            url: cleanUrl,
+            version: json.data,
+            needToken: false,
+            isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
           }
-          // 情况 2：开启了鉴权保护，但返回思源标准 JSON 结构（code !== 0 且带 msg）
-          if (json.code !== undefined && json.msg !== undefined) {
-            return {
-              url: cleanUrl,
-              needToken: true,
-              isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
-            }
+        }
+        // 情况 2：开启了鉴权保护，但返回思源标准 JSON 结构（code !== 0 且带 msg）
+        if (json.code !== undefined && json.msg !== undefined) {
+          return {
+            url: cleanUrl,
+            needToken: true,
+            isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
           }
         }
       }
     } catch {
       // 超时或连接拒绝等异常静默跳过
-    } finally {
-      clearTimeout(timer)
     }
     return null
   }
@@ -957,18 +925,20 @@ export class TransportService {
     onFound?: (item: DiscoveredInstance) => void,
   ): Promise<DiscoveredInstance[]> {
     const discoveredList: DiscoveredInstance[] = []
-    const discoveredUrls = new Set<string>()
+    // 采用 Map 按照标准化的 Host:Port 端点去重，避免同一实例因同时支持 http/https 被重复记录为多个实例
+    const endpointMap = new Map<string, DiscoveredInstance>()
 
-    const addInstance = (item: DiscoveredInstance) => {
-      if (this.isCurrentInstance(item.url)) {
-        return
-      }
-      if (!discoveredUrls.has(item.url)) {
-        discoveredUrls.add(item.url)
-        discoveredList.push(item)
-        if (onFound) {
-          onFound(item)
+    const getEndpointKey = (url: string): string => {
+      try {
+        const u = new URL(url)
+        let host = (u.hostname || '').toLowerCase()
+        if (host === 'localhost' || host === '0.0.0.0') {
+          host = '127.0.0.1'
         }
+        const port = u.port || (u.protocol === 'https:' ? '443' : '80')
+        return `${host}:${port}`
+      } catch {
+        return url
       }
     }
 
@@ -977,6 +947,35 @@ export class TransportService {
       : (window.location.protocol === 'https:' ? 443 : 80)
     const currentHost = (window.location.hostname || '127.0.0.1').toLowerCase()
     const isLocal = (h: string) => h === '127.0.0.1' || h === 'localhost' || h === '0.0.0.0'
+    const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:'
+
+    const addInstance = (item: DiscoveredInstance) => {
+      if (this.isCurrentInstance(item.url)) {
+        return
+      }
+
+      const key = getEndpointKey(item.url)
+      const existing = endpointMap.get(key)
+
+      if (!existing) {
+        endpointMap.set(key, item)
+        discoveredList.push(item)
+        if (onFound) {
+          onFound(item)
+        }
+      } else {
+        // 同一 Host:Port 已存在实例：若当前页面为 HTTPS 且新探测结果为 https，就地优化升级已有条目为 https 协议
+        const isExistingHttps = /^https:\/\//i.test(existing.url)
+        const isItemHttps = /^https:\/\//i.test(item.url)
+
+        if (isHttpsPage && !isExistingHttps && isItemHttps) {
+          existing.url = item.url
+          existing.version = item.version || existing.version
+          existing.needToken = item.needToken
+          existing.isLocal = item.isLocal
+        }
+      }
+    }
 
     // 梯级 1：本机常用端口探测
     const candidateLocalPorts = [6517, 6806, 6807, 6808, 6518, 6809].filter((port) => {
@@ -988,9 +987,21 @@ export class TransportService {
     })
 
     const localChecks = candidateLocalPorts.map(async (port) => {
-      const res = await this.checkIsSiyuanInstance(`http://127.0.0.1:${port}`, 400, signal)
-      if (res && !signal?.aborted) {
-        addInstance(res)
+      // 优先探测与当前页面环境契合的协议（HTTPS 页面优先探测 https，反之优先探测 http）
+      const primaryProtocol = isHttpsPage ? 'https' : 'http'
+      const fallbackProtocol = isHttpsPage ? 'http' : 'https'
+
+      const primaryRes = await this.checkIsSiyuanInstance(`${primaryProtocol}://127.0.0.1:${port}`, 400, signal)
+      if (primaryRes && !signal?.aborted) {
+        addInstance(primaryRes)
+        return // 首选协议探测成功，无需再探测备选协议，避免同一实例产生冗余请求与重复项
+      }
+
+      if (signal?.aborted) return
+
+      const fallbackRes = await this.checkIsSiyuanInstance(`${fallbackProtocol}://127.0.0.1:${port}`, 400, signal)
+      if (fallbackRes && !signal?.aborted) {
+        addInstance(fallbackRes)
       }
     })
 
@@ -1004,9 +1015,10 @@ export class TransportService {
     if (isPrivateIp) {
       const subnetPrefix = currentHost.substring(0, currentHost.lastIndexOf('.') + 1)
       candidateSubnets.push(subnetPrefix)
-    } else {
-      // 本机开发环境兜底常见家庭局域网网段
-      candidateSubnets.push('192.168.1.', '192.168.0.', '192.168.31.')
+    } else if (isLocal(currentHost)) {
+      // 仅在本机开发环境（localhost/127.0.0.1）时，兜底常见家庭局域网网段；
+      // 若当前通过外部域名访问，不盲扫 192.168 网段，避免发起海量无效请求
+      candidateSubnets.push('192.168.1.', '192.168.0.')
     }
 
     const lanPorts = [6806, 6517]
@@ -1020,8 +1032,8 @@ export class TransportService {
         ipSuffixes.push(i)
       }
 
-      // 分批并发探测，避免瞬间占用过多网络连接
-      const batchSize = 30
+      // 分批并发探测，避免瞬间占用过多网络连接与代理队列
+      const batchSize = 20
       for (let b = 0; b < ipSuffixes.length; b += batchSize) {
         if (signal?.aborted) return discoveredList
 
@@ -1034,7 +1046,7 @@ export class TransportService {
 
           for (const port of lanPorts) {
             batchTasks.push(
-              this.checkIsSiyuanInstance(`http://${ip}:${port}`, 450, signal).then((res) => {
+              this.checkIsSiyuanInstance(`http://${ip}:${port}`, 400, signal).then((res) => {
                 if (res && !signal?.aborted) {
                   addInstance(res)
                 }
