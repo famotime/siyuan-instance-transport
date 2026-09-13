@@ -1,0 +1,53 @@
+{
+  "name": "siyuan-instance-transport",
+  "author": "Quincy Zou",
+  "url": "https://github.com/famotime/siyuan-instance-transport",
+  "version": "0.1.0",
+  "minAppVersion": "3.8.3",
+  "disabledInPublish": false,
+  "backends": [
+    "windows",
+    "linux",
+    "darwin",
+    "docker"
+  ],
+  "kernels": [
+    "all"
+  ],
+  "frontends": [
+    "desktop",
+    "desktop-window",
+    "browser-desktop"
+  ],
+  "displayName": {
+    "default": "Instance Transport",
+    "en": "Instance Transport",
+    "zh-CN": "传送门"
+  },
+  "description": {
+    "default": "One-click transport documents between SiYuan instances",
+    "en": "One-click transport documents between SiYuan instances",
+    "zh-CN": "支持在正式库通过传送门一键将当前文档传送至测试实例，极大提升开发与调试效率"
+  },
+  "readme": {
+    "default": "README.md",
+    "en": "README.md",
+    "zh-CN": "README_zh_CN.md"
+  },
+  "icon": "icon.webp",
+  "preview": "preview.webp",
+  "funding": {
+    "openCollective": "",
+    "patreon": "",
+    "github": "",
+    "custom": [],
+    "links": []
+  },
+  "keywords": [
+    "transport",
+    "sync",
+    "debug",
+    "instance",
+    "siyuan"
+  ]
+}
