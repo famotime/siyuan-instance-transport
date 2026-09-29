@@ -55,9 +55,9 @@
               <button
                 type="button"
                 class="b3-button b3-button--cancel quick-btn"
-                @click="form.targetUrl = 'http://127.0.0.1:6517'"
+                @click="form.targetUrl = 'http://127.0.0.1:3158'"
               >
-                6517
+                3158
               </button>
               <button
                 type="button"
@@ -65,6 +65,13 @@
                 @click="form.targetUrl = 'http://127.0.0.1:6806'"
               >
                 6806
+              </button>
+              <button
+                type="button"
+                class="b3-button b3-button--cancel quick-btn"
+                @click="form.targetUrl = 'http://127.0.0.1:6517'"
+              >
+                6517
               </button>
             </div>
 
@@ -328,6 +335,29 @@ const testAndFetchNotebooks = async () => {
       statusType.value = 'error'
     }
   } catch (err: any) {
+    // 智能容错：若目标实例未开启鉴权却因携带了旧 Token 导致 401，自动清除残留 Token 并自动重试一次
+    if (form.apiToken && err?.message?.includes('清空 API Token')) {
+      form.apiToken = ''
+      try {
+        const retryList = await TransportService.fetchTargetNotebooks(form.targetUrl, '')
+        notebooks.value = retryList
+        if (retryList.length > 0) {
+          statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
+          statusType.value = 'success'
+          const matched = retryList.find(item => item.id === form.targetNotebookId)
+          if (matched) {
+            form.targetNotebookName = matched.name
+          } else {
+            form.targetNotebookId = retryList[0].id
+            form.targetNotebookName = retryList[0].name
+          }
+          return
+        }
+      } catch {
+        // 重试失败则继续抛出原始错误
+      }
+    }
+
     statusMsg.value = `✗ 连接失败: ${err.message || err}`
     statusType.value = 'error'
   } finally {
@@ -363,6 +393,7 @@ const triggerDiscovery = async () => {
           }
         }
       },
+      form.targetUrl,
     )
 
     discoveredInstances.value = list

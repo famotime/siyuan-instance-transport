@@ -267,6 +267,22 @@ export class TransportService {
       )
 
       if (!res.ok) {
+        if (res.status === 401) {
+          // 若为本机实例且携带了 Token 报错 401，尝试检测不带 Token 是否可直接访问
+          if (token && (cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'))) {
+            try {
+              const retryWithoutToken = await this.postToTarget(cleanUrl, '/api/notebook/lsNotebooks', {}, {}, 3000)
+              if (retryWithoutToken.ok && retryWithoutToken.data?.code === 0) {
+                throw new Error('目标实例未开启鉴权（或无需 Token），当前填写的 API Token 不匹配导致 401。请清空 API Token 后重试')
+              }
+            } catch (retryErr: any) {
+              if (retryErr?.message?.includes('清空 API Token')) {
+                throw retryErr
+              }
+            }
+          }
+          throw new Error('API Token 鉴权失败 (HTTP 401)。请检查目标实例的 API Token 是否正确，或尝试清空 Token')
+        }
         throw new Error(`HTTP 状态码异常: ${res.status}`)
       }
 
@@ -861,16 +877,40 @@ export class TransportService {
 
       if (res.ok && res.data && typeof res.data === 'object') {
         const json = res.data
-        // 情况 1：未开启鉴权，直接返回版本号
+        // 情况 1：成功获取思源版本号
         if (json.code === 0 && typeof json.data === 'string') {
+          const isLocal = cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost')
+          let needToken = false
+
+          // 进一步轻量级探测该实例是否强制需要 Token
+          try {
+            const probeAuth = await this.postToTarget(
+              cleanUrl,
+              '/api/notebook/lsNotebooks',
+              {},
+              {},
+              Math.min(timeoutMs, 400),
+              signal,
+            )
+            // 若返回 401 或 code !== 0 且提示鉴权错误，说明强制需要 Token
+            if (
+              probeAuth.status === 401 ||
+              (probeAuth.data && probeAuth.data.code !== 0 && String(probeAuth.data.msg || '').toLowerCase().includes('auth'))
+            ) {
+              needToken = true
+            }
+          } catch {
+            // 静默跳过额外鉴权探测
+          }
+
           return {
             url: cleanUrl,
             version: json.data,
-            needToken: false,
-            isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
+            needToken,
+            isLocal,
           }
         }
-        // 情况 2：开启了鉴权保护，但返回思源标准 JSON 结构（code !== 0 且带 msg）
+        // 情况 2：开启了鉴权保护，但返回思源标准 JSON 结构
         if (json.code !== undefined && json.msg !== undefined) {
           return {
             url: cleanUrl,
@@ -883,6 +923,75 @@ export class TransportService {
       // 超时或连接拒绝等异常静默跳过
     }
     return null
+  }
+
+  /**
+   * 从思源桌面端系统记录文件 (~/.config/siyuan/port.json) 动态获取当前运行的思源内核端口
+   */
+  public static getLocalSiyuanPortsFromSystem(): number[] {
+    try {
+      const getModule = (name: string) => {
+        if (typeof window !== 'undefined' && typeof (window as any).require === 'function') {
+          return (window as any).require(name)
+        }
+        if (typeof require === 'function') {
+          return require(name)
+        }
+        return null
+      }
+
+      const fs = getModule('fs')
+      const path = getModule('path')
+      const os = getModule('os')
+
+      if (!fs || !path || !os) {
+        return []
+      }
+
+      const homeDir = os.homedir?.() || (typeof process !== 'undefined' && (process.env?.USERPROFILE || process.env?.HOME)) || ''
+      if (!homeDir) return []
+
+      const portFilePath = path.join(homeDir, '.config', 'siyuan', 'port.json')
+      if (!fs.existsSync(portFilePath)) {
+        return []
+      }
+
+      const raw = fs.readFileSync(portFilePath, 'utf-8')
+      const data = JSON.parse(raw)
+      if (!data || typeof data !== 'object') {
+        return []
+      }
+
+      const activePorts: number[] = []
+      const proc = (typeof process !== 'undefined' && process) || getModule('process')
+
+      for (const [pidStr, portVal] of Object.entries(data)) {
+        const port = Number(portVal)
+        if (!port || port <= 0 || port > 65535) continue
+
+        const pid = Number(pidStr)
+        // 若环境支持进程检查，优先过滤出存活的思源内核进程
+        if (pid && proc && typeof proc.kill === 'function') {
+          try {
+            // kill(pid, 0) 不会发送真实终止信号，仅用于测试进程是否存在
+            proc.kill(pid, 0)
+            activePorts.push(port)
+            continue
+          } catch {
+            // 进程已退出，跳过该记录
+          }
+        }
+      }
+
+      if (activePorts.length > 0) {
+        return Array.from(new Set(activePorts))
+      }
+
+      // 兜底：返回文件中记录的所有有效端口
+      return Array.from(new Set(Object.values(data).map(Number).filter((p) => p > 0 && p < 65535)))
+    } catch {
+      return []
+    }
   }
 
   /**
@@ -919,10 +1028,12 @@ export class TransportService {
    * 探测并返回局域网或本机的所有思源实例（严格排除自身）
    * @param signal 中止信号
    * @param onFound 发现新实例时的即时回调函数，便于前端 UI 实时追加展示
+   * @param preferredUrl 优先探测的目标 URL（例如当前配置中填写的地址）
    */
   public static async autoDiscoverInstances(
     signal?: AbortSignal,
     onFound?: (item: DiscoveredInstance) => void,
+    preferredUrl?: string,
   ): Promise<DiscoveredInstance[]> {
     const discoveredList: DiscoveredInstance[] = []
     // 采用 Map 按照标准化的 Host:Port 端点去重，避免同一实例因同时支持 http/https 被重复记录为多个实例
@@ -977,13 +1088,32 @@ export class TransportService {
       }
     }
 
-    // 梯级 1：本机常用端口探测
-    const candidateLocalPorts = [6517, 6806, 6807, 6808, 6518, 6809].filter((port) => {
+    // 梯级 1：本机端口探测（融合思源桌面端系统记录的动态端口 + 常用固定端口 + 已配置历史端口）
+    const detectedSystemPorts = this.getLocalSiyuanPortsFromSystem()
+    const defaultLocalPorts = [6806, 6807, 6808, 6517, 6518, 6809]
+
+    let preferredPort: number | null = null
+    if (preferredUrl) {
+      try {
+        const pUrl = new URL(preferredUrl)
+        if (isLocal((pUrl.hostname || '').toLowerCase()) && pUrl.port) {
+          preferredPort = Number(pUrl.port)
+        }
+      } catch {}
+    }
+
+    const allCandidatePorts = [
+      ...(preferredPort ? [preferredPort] : []),
+      ...detectedSystemPorts,
+      ...defaultLocalPorts,
+    ]
+
+    const candidateLocalPorts = Array.from(new Set(allCandidatePorts)).filter((port) => {
       // 若当前在 localhost/127.0.0.1 且端口相同，则排除自身
       if (isLocal(currentHost) && port === currentPort) {
         return false
       }
-      return true
+      return port > 0 && port < 65536
     })
 
     const localChecks = candidateLocalPorts.map(async (port) => {
