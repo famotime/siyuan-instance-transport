@@ -3,7 +3,7 @@ import { fetchSyncPost, getFrontend, Plugin, showMessage } from 'siyuan'
 import PluginInfoString from '@/../plugin.json'
 import { openSettingDialog } from '@/main'
 import { TransportService } from '@/services/transportService'
-import { DEFAULT_CONFIG, type TargetInstanceConfig } from '@/types/transport'
+import { DEFAULT_CONFIG, type TargetInstanceConfig, type TargetNotebook } from '@/types/transport'
 import '@/index.scss'
 
 // 注册插件专属 SVG 图标（支持自适应主题）
@@ -35,6 +35,8 @@ export default class InstanceTransportPlugin extends Plugin {
 
   /** 插件运行时配置 */
   public config: TargetInstanceConfig = { ...DEFAULT_CONFIG }
+  /** 配置更新监听回调（用于同步已打开的设置面板） */
+  public onConfigUpdated?: (config: TargetInstanceConfig) => void
 
   async onload() {
     // 1. 注册专属图标
@@ -186,6 +188,9 @@ export default class InstanceTransportPlugin extends Plugin {
   public async savePluginConfig(newConfig: TargetInstanceConfig, silent = false) {
     this.config = { ...newConfig }
     await this.saveData(STORAGE_NAME, this.config)
+    if (this.onConfigUpdated) {
+      this.onConfigUpdated(this.config)
+    }
     if (!silent) {
       showMessage('传送门配置已保存！', 3000, 'info')
     }
@@ -313,6 +318,104 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   /**
+   * 自动重新探测思源实例，测试连接成功后更新目标地址与笔记本配置，并持久化保存
+   * @returns 是否成功重新探测并测试连接更新
+   */
+  private async redetectAndUpdateTarget(): Promise<boolean> {
+    if (!this.config.autoDetect) {
+      return false
+    }
+
+    try {
+      console.log('[传送门] 正在自动重新探测可用的思源实例...')
+      const discoveredList = await TransportService.autoDiscoverInstances(undefined, undefined, this.config.targetUrl)
+      if (!discoveredList || discoveredList.length === 0) {
+        console.warn('[传送门] 自动重新探测未发现任何可用思源实例')
+        return false
+      }
+
+      // 将与当前失败的 targetUrl 不同的候选实例排在前面，优先尝试切换到新实例
+      const sortedCandidates = [...discoveredList].sort((a, b) => {
+        const aIsCurrent = a.url === this.config.targetUrl
+        const bIsCurrent = b.url === this.config.targetUrl
+        if (aIsCurrent && !bIsCurrent) return 1
+        if (!aIsCurrent && bIsCurrent) return -1
+        return 0
+      })
+
+      for (const instance of sortedCandidates) {
+        try {
+          let notebooks: TargetNotebook[] = []
+          let activeToken = this.config.apiToken
+
+          try {
+            notebooks = await TransportService.fetchTargetNotebooks(instance.url, activeToken)
+          } catch (testErr: any) {
+            // 智能容错：若因残留旧 Token 导致 401，尝试清空 Token 重连
+            if (activeToken && testErr?.message?.includes('清空 API Token')) {
+              activeToken = ''
+              notebooks = await TransportService.fetchTargetNotebooks(instance.url, '')
+              this.config.apiToken = ''
+            } else {
+              throw testErr
+            }
+          }
+
+          if (notebooks && notebooks.length > 0) {
+            console.log(`[传送门] 重新探测成功连通实例: ${instance.url}`)
+            this.config.targetUrl = instance.url
+
+            // 检查目标笔记本是否存在于新实例中
+            const matchedNotebook = notebooks.find(nb => nb.id === this.config.targetNotebookId)
+            if (matchedNotebook) {
+              this.config.targetNotebookName = matchedNotebook.name
+            } else {
+              // 若原笔记本不存在，默认使用第一个可用笔记本
+              this.config.targetNotebookId = notebooks[0].id
+              this.config.targetNotebookName = notebooks[0].name
+            }
+
+            // 持久化保存更新后的配置
+            await this.savePluginConfig(this.config, true)
+            return true
+          }
+        } catch (err) {
+          console.warn(`[传送门] 候选实例 ${instance.url} 连接测试未通过:`, err)
+        }
+      }
+    } catch (e) {
+      console.error('[传送门] 自动重新探测过程发生异常:', e)
+    }
+
+    return false
+  }
+
+  /**
+   * 执行文档传送操作
+   * 若开启自动探测且首次发送不成功，自动重新探测并测试连接成功后更新目标地址，再自动重发送一次
+   */
+  private async executeWithAutoRedetect<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action()
+    } catch (firstErr: any) {
+      if (!this.config.autoDetect) {
+        throw firstErr
+      }
+
+      console.warn('[传送门] 首次发送不成功，尝试自动重新探测目标实例并重发:', firstErr)
+      showMessage('[传送门] 首次发送未成功，正在自动重新探测目标实例...', 4000, 'info')
+
+      const redetected = await this.redetectAndUpdateTarget()
+      if (!redetected) {
+        throw new Error(`首次发送失败，且自动重新探测可用实例未成功 (${firstErr.message || firstErr})`)
+      }
+
+      showMessage(`[传送门] 已更新目标实例为 ${this.config.targetUrl}，正在重试发送...`, 4000, 'info')
+      return await action()
+    }
+  }
+
+  /**
    * 处理单篇文档的一键传送
    */
   private async handleTransportDoc(docId: string) {
@@ -321,16 +424,19 @@ export default class InstanceTransportPlugin extends Plugin {
     }
 
     const docTitle = await this.getDocTitle(docId)
-    const instanceName = this.getTargetName()
-    const targetNotebook = this.config.targetNotebookName || '默认笔记本'
-    const targetPath = TransportService.normalizePath(this.config.targetPath)
-    const targetLocation = targetPath === '/' ? targetNotebook : `${targetNotebook}${targetPath}`
-    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至${instanceName} (${targetLocation})...`, -1, 'info')
+    const initialInstanceName = this.getTargetName()
+    const initialTargetNotebook = this.config.targetNotebookName || '默认笔记本'
+    const initialTargetPath = TransportService.normalizePath(this.config.targetPath)
+    const initialTargetLocation = initialTargetPath === '/' ? initialTargetNotebook : `${initialTargetNotebook}${initialTargetPath}`
+    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至${initialInstanceName} (${initialTargetLocation})...`, -1, 'info')
 
     try {
-      const finalHPath = await TransportService.transportDoc(docId, docTitle, this.config)
-      const fullLocation = `${targetNotebook}${finalHPath}`
-      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至 ${instanceName}\n保存位置: ${fullLocation}`, 6000, 'info')
+      const finalHPath = await this.executeWithAutoRedetect(async () => {
+        return await TransportService.transportDoc(docId, docTitle, this.config)
+      })
+      const latestNotebook = this.config.targetNotebookName || '默认笔记本'
+      const fullLocation = `${latestNotebook}${finalHPath}`
+      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${fullLocation}`, 6000, 'info')
     } catch (err: any) {
       console.error('传送文档出错:', err)
       showMessage(`✗ [传送门] 传送失败: ${err.message || err}`, 6000, 'error')
@@ -351,20 +457,23 @@ export default class InstanceTransportPlugin extends Plugin {
       return
     }
 
-    const instanceName = this.getTargetName()
-    const targetNotebook = this.config.targetNotebookName || '默认笔记本'
-    const targetPath = TransportService.normalizePath(this.config.targetPath)
-    const targetLocation = targetPath === '/' ? targetNotebook : `${targetNotebook}${targetPath}`
+    const initialInstanceName = this.getTargetName()
+    const initialTargetNotebook = this.config.targetNotebookName || '默认笔记本'
+    const initialTargetPath = TransportService.normalizePath(this.config.targetPath)
+    const initialTargetLocation = initialTargetPath === '/' ? initialTargetNotebook : `${initialTargetNotebook}${initialTargetPath}`
     const notifyId = showMessage(
-      `[传送门] 正在批量传送 ${docIds.length} 篇文档至${instanceName} (${targetLocation})...`,
+      `[传送门] 正在批量传送 ${docIds.length} 篇文档至${initialInstanceName} (${initialTargetLocation})...`,
       -1,
       'info',
     )
 
     try {
-      const finalHPath = await TransportService.transportDocs(docIds, this.config)
-      const fullLocation = `${targetNotebook}${finalHPath}`
-      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${instanceName}\n保存位置: ${fullLocation}`, 6000, 'info')
+      const finalHPath = await this.executeWithAutoRedetect(async () => {
+        return await TransportService.transportDocs(docIds, this.config)
+      })
+      const latestNotebook = this.config.targetNotebookName || '默认笔记本'
+      const fullLocation = `${latestNotebook}${finalHPath}`
+      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${fullLocation}`, 6000, 'info')
     } catch (err: any) {
       console.error('批量传送文档出错:', err)
       showMessage(`✗ [传送门] 批量传送失败: ${err.message || err}`, 6000, 'error')

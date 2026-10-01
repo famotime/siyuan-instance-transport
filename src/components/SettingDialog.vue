@@ -251,8 +251,9 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
+import { getPlugin } from '@/main'
 import { TransportService } from '@/services/transportService'
+import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 
 const props = defineProps<{
   initialConfig: TargetInstanceConfig
@@ -287,11 +288,12 @@ const statusType = ref<'info' | 'success' | 'error'>('info')
 const hasTriggeredDiscovery = ref(false)
 
 let isInitialized = false
+let isExternalUpdating = false
 let currentAbortController: AbortController | null = null
 
 // 触发自动保存
 const emitAutoSave = () => {
-  if (!isInitialized) return
+  if (!isInitialized || isExternalUpdating) return
   if (form.targetNotebookId && notebooks.value.length > 0) {
     const matched = notebooks.value.find(nb => nb.id === form.targetNotebookId)
     if (matched) {
@@ -470,9 +472,36 @@ const handleAutoDetectToggle = async () => {
 onMounted(() => {
   // 打开设置页时，默认保持上一次的配置，不重新发起探测
   isInitialized = true
+  try {
+    const plugin = getPlugin() as any
+    if (plugin) {
+      plugin.onConfigUpdated = (newConfig: TargetInstanceConfig) => {
+        isExternalUpdating = true
+        Object.assign(form, newConfig)
+        if (newConfig.targetNotebookId && !notebooks.value.some(nb => nb.id === newConfig.targetNotebookId)) {
+          notebooks.value.push({
+            id: newConfig.targetNotebookId,
+            name: newConfig.targetNotebookName || '已保存笔记本',
+            closed: false,
+          })
+        }
+        setTimeout(() => {
+          isExternalUpdating = false
+        }, 50)
+      }
+    }
+  } catch (e) {
+    console.warn('绑定设置页配置监听异常:', e)
+  }
 })
 
 onBeforeUnmount(() => {
+  try {
+    const plugin = getPlugin() as any
+    if (plugin && plugin.onConfigUpdated) {
+      plugin.onConfigUpdated = undefined
+    }
+  } catch {}
   if (currentAbortController) {
     currentAbortController.abort()
   }
