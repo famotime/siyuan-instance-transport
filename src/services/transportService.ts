@@ -20,6 +20,7 @@ import {
   getLocalSiyuanPortsFromSystem,
   isCurrentInstance,
 } from '@/services/discovery'
+import { escapeSqlLiteral } from '@/utils/sql'
 
 // 对外重导出传输层与探测模块的公开函数，保持既有引用路径 `@/services/transportService` 可用
 export { cleanBaseUrl, createHeaders, isMixedContent, isStaleTokenError, postToTarget, STALE_TOKEN_HINT } from '@/services/targetClient'
@@ -320,7 +321,7 @@ export async function ensureTargetPathExists(
     baseUrl,
     '/api/query/sql',
     {
-      stmt: `SELECT id FROM blocks WHERE type='d' AND box='${notebookId}' AND hpath='${normalized}' LIMIT 1`,
+      stmt: `SELECT id FROM blocks WHERE type='d' AND box='${escapeSqlLiteral(notebookId)}' AND hpath='${escapeSqlLiteral(normalized)}' LIMIT 1`,
     },
     createHeaders(token),
   )
@@ -381,12 +382,11 @@ async function fetchTargetDocIdsByTitle(
 ): Promise<Set<string>> {
   const existingIds = new Set<string>()
   try {
-    const cleanTitle = title.replace(/'/g, "''")
     const sqlRes = await postToTarget(
       baseUrl,
       '/api/query/sql',
       {
-        stmt: `SELECT id FROM blocks WHERE type='d' AND box='${notebookId}' AND content='${cleanTitle}'`,
+        stmt: `SELECT id FROM blocks WHERE type='d' AND box='${escapeSqlLiteral(notebookId)}' AND content='${escapeSqlLiteral(title)}'`,
       },
       createHeaders(token),
     )
@@ -425,7 +425,6 @@ async function pollImportedDocNode(
   timeoutMs = 6000,
   intervalMs = 200,
 ): Promise<{ id: string, hpath: string }> {
-  const cleanTitle = title.replace(/'/g, "''")
   const startTime = Date.now()
 
   while (Date.now() - startTime < timeoutMs) {
@@ -434,7 +433,7 @@ async function pollImportedDocNode(
         baseUrl,
         '/api/query/sql',
         {
-          stmt: `SELECT id, hpath FROM blocks WHERE type='d' AND box='${notebookId}' AND content='${cleanTitle}' ORDER BY updated DESC`,
+          stmt: `SELECT id, hpath FROM blocks WHERE type='d' AND box='${escapeSqlLiteral(notebookId)}' AND content='${escapeSqlLiteral(title)}' ORDER BY updated DESC`,
         },
         createHeaders(token),
       )
@@ -492,7 +491,7 @@ async function getTargetDocHPath(
       baseUrl,
       '/api/query/sql',
       {
-        stmt: `SELECT hpath FROM blocks WHERE id='${docId}' LIMIT 1`,
+        stmt: `SELECT hpath FROM blocks WHERE id='${escapeSqlLiteral(docId)}' LIMIT 1`,
       },
       createHeaders(token),
     )
@@ -634,7 +633,7 @@ export async function transportDocs(
   for (const id of docIds) {
     try {
       const sqlRes = await fetchSyncPost('/api/query/sql', {
-        stmt: `SELECT content FROM blocks WHERE id = '${id}' LIMIT 1`,
+        stmt: `SELECT content FROM blocks WHERE id = '${escapeSqlLiteral(id)}' LIMIT 1`,
       })
       docTitles.push(sqlRes.data?.[0]?.content || '')
     } catch {
@@ -749,6 +748,7 @@ async function notifyAndReload(
  * 新代码建议直接使用上方导出的模块函数。
  */
 export class TransportService {
+  public static readonly escapeSqlLiteral = escapeSqlLiteral
   public static readonly cleanBaseUrl = cleanBaseUrl
   public static readonly isMixedContent = isMixedContent
   public static readonly postToTarget = postToTarget

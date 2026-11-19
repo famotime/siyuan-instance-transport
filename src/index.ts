@@ -5,6 +5,7 @@ import { openSettingDialog } from '@/main'
 import { isStaleTokenError, TransportService } from '@/services/transportService'
 import { DEFAULT_CONFIG, type TargetInstanceConfig, type TargetNotebook } from '@/types/transport'
 import { resolveActiveDocId } from '@/utils/activeDoc'
+import { escapeSqlLiteral } from '@/utils/sql'
 import '@/index.scss'
 
 // 注册插件专属 SVG 图标（支持自适应主题）
@@ -206,7 +207,7 @@ export default class InstanceTransportPlugin extends Plugin {
   private async getDocTitle(docId: string): Promise<string> {
     try {
       const sqlRes = await fetchSyncPost('/api/query/sql', {
-        stmt: `SELECT content FROM blocks WHERE id = '${docId}' LIMIT 1`,
+        stmt: `SELECT content FROM blocks WHERE id = '${escapeSqlLiteral(docId)}' LIMIT 1`,
       })
       if (sqlRes.code === 0 && sqlRes.data && sqlRes.data.length > 0) {
         return sqlRes.data[0].content || '未命名文档'

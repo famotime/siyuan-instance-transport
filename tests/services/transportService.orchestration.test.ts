@@ -9,6 +9,9 @@ import { fetchSyncPost } from 'siyuan'
 import { TransportService } from '@/services/transportService'
 import type { TargetInstanceConfig } from '@/types/transport'
 
+/** 捕获发往目标端的 SQL 语句，供转义断言使用 */
+const capturedSqlStmts: string[] = []
+
 const mockedKernelPost = vi.mocked(fetchSyncPost)
 
 /** 内核 API 路径常量（与源码中的字符串保持一致） */
@@ -90,6 +93,7 @@ function docRow(id: string, hpath: string, content: string) {
 
 beforeEach(() => {
   mockedKernelPost.mockReset()
+  capturedSqlStmts.length = 0
 })
 
 afterEach(() => {
@@ -546,5 +550,90 @@ describe('TransportService.transportDocs（批量编排）', () => {
     expect(result).toBe('/A')
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
     expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n2'], toID: 'idA' })
+  })
+})
+
+describe('TransportService SQL 参数转义', () => {
+  it('文档标题含单引号时，快照与轮询语句均做转义', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const quotedTitle = "O'Brien"
+    stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        capturedSqlStmts.push(stmt)
+        if (stmt.includes('ORDER BY updated')) {
+          return kernelOk([docRow('new1', `/${quotedTitle}`, quotedTitle)])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', quotedTitle, makeConfig())
+
+    expect(hpath).toBe(`/${quotedTitle}`)
+    // 存量同名快照与轮询语句都使用转义后的字面量，而不是原始单引号
+    const escapedCount = capturedSqlStmts.filter(stmt => stmt.includes("O''Brien")).length
+    expect(escapedCount).toBeGreaterThanOrEqual(2)
+    expect(capturedSqlStmts.some(stmt => stmt.includes("content='O'Brien'"))).toBe(false)
+  })
+
+  it('目标路径与笔记本含单引号时，兜底 SQL 语句做转义', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const quotedPath = "/it's"
+    let getIDsCalls = 0
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) {
+        // 逐级检查阶段判定为已存在；循环结束后的兜底 getIDs 返回空，走 SQL 兜底分支
+        getIDsCalls += 1
+        return getIDsCalls === 1 ? kernelOk(["idA'x"]) : kernelOk([])
+      }
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        capturedSqlStmts.push(stmt)
+        if (stmt.includes('ORDER BY updated')) {
+          // 导入后的新文档轮询查询
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        if (stmt.includes('hpath=') && stmt.includes('LIMIT 1')) {
+          // 目标路径 SQL 兜底查询
+          return kernelOk([{ id: "idSql'x", hpath: quotedPath }])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.getHPathByID)) return kernelOk(`${quotedPath}/T1`)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const hpath = await TransportService.transportDoc(
+      'doc1',
+      'T1',
+      makeConfig({ targetPath: quotedPath, targetNotebookId: "nb'1" }),
+    )
+
+    expect(hpath).toBe(`${quotedPath}/T1`)
+    const stmt = capturedSqlStmts.find(s => s.includes('hpath=') && s.includes("box='nb''1'"))
+    expect(stmt, '兜底 SQL 应包含转义后的 notebookId 与 hpath').toBeTruthy()
+    expect(stmt).toContain("hpath='/it''s'")
+    // 移动使用 SQL 兜底返回的目标节点 ID
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: "idSql'x" })
   })
 })
