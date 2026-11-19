@@ -49,7 +49,18 @@ function kernelOk(data: any, code = 0, msg = '') {
   return { code, msg, data }
 }
 
-type ApiHandler = (url: string, body: any) => any
+type ApiHandler = (url: string, body: any, init?: any) => any
+
+/** 模拟 fetch 超时中止：请求挂起直至 signal 触发 abort */
+function hangUntilAborted(init?: any): Promise<never> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      const abortErr = new Error('The operation was aborted.')
+      abortErr.name = 'AbortError'
+      reject(abortErr)
+    })
+  })
+}
 
 /**
  * 将全局 fetch 替换为按 URL/请求体分发的桩。
@@ -67,7 +78,8 @@ function stubFetch(handler: ApiHandler) {
         body = init.body
       }
     }
-    const result = handler(url, body, init)
+    // handler 可能返回挂起的 Promise（模拟超时中止），必须 await 后再分发
+    const result = await handler(url, body, init)
     if (result && typeof result === 'object' && 'ok' in result) {
       return result
     }
@@ -357,6 +369,80 @@ describe('TransportService.transportDoc（单篇编排）', () => {
     })
 
     await expect(TransportService.transportDoc('doc1', 'T1', makeConfig())).rejects.toThrow('目标库导入失败: bad import')
+  })
+
+  it('直连上传遇网络层失败（CORS/私网限制）时降级内核代理转发', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      if (url === URLS.forwardProxy) {
+        return kernelOk({ status: 200, body: JSON.stringify(kernelOk(null)) })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('ORDER BY updated')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) {
+        throw new TypeError('Failed to fetch: blocked by CORS')
+      }
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig())
+
+    expect(hpath).toBe('/T1')
+    expect(mockedKernelPost).toHaveBeenCalledWith(
+      URLS.forwardProxy,
+      expect.objectContaining({
+        url: 'http://127.0.0.1:6806/api/import/importSY',
+        payloadEncoding: 'base64',
+      }),
+    )
+  })
+
+  it('直连上传超时中止时抛超时错误且不降级代理（避免结果未知时重复导入）', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    stubFetch((url, body, init) => {
+      if (url.includes(URLS.importSY)) return hangUntilAborted(init)
+      if (url.includes(URLS.sql)) return kernelOk([])
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig(), { uploadTimeoutMs: 50 }),
+    ).rejects.toThrow('上传目标库超时')
+    expect(mockedKernelPost).not.toHaveBeenCalledWith(URLS.forwardProxy, expect.anything())
+  })
+
+  it('导出包下载超时时中止并抛超时错误', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    stubFetch((url, body, init) => {
+      if (url.includes('/tmp/export')) return hangUntilAborted(init)
+      if (url.includes(URLS.sql)) return kernelOk([])
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig(), { downloadTimeoutMs: 50 }),
+    ).rejects.toThrow('下载导出包失败超时')
   })
 
   it('非根目标路径：自动创建层级文档并将导入文档移动到该节点下', async () => {

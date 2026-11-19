@@ -33,7 +33,55 @@ export {
 } from '@/services/discovery'
 
 /**
+ * 传送编排可选参数（超时与进度回调），未指定时使用安全默认值
+ */
+export interface TransportOptions {
+  /** 导出包下载超时毫秒数，默认 120000 */
+  downloadTimeoutMs?: number
+  /** 上传导入超时毫秒数，默认 60000 */
+  uploadTimeoutMs?: number
+}
+
+/** 导出包下载默认超时（批量导出包可能较大，取宽裕值） */
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120000
+/** 上传导入默认超时（与内核代理转发路径一致） */
+const DEFAULT_UPLOAD_TIMEOUT_MS = 60000
+
+/**
+ * 目标端已明确拒绝的上传失败（服务端返回了响应，或内核代理确认转发未送达）。
+ * 与超时/网络中断不同：此类失败可断定目标端未导入，重试可安全地全新开始。
+ */
+class UploadRejectedError extends Error {}
+
+/**
+ * 带超时的二进制流下载（AbortController 中止），防止源端/网络挂起导致编排卡死
+ */
+async function fetchBlobWithTimeout(url: string, timeoutMs: number, errorMessage: string): Promise<Blob> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { signal: controller.signal })
+    if (!res.ok) {
+      throw new Error(`${errorMessage}: ${res.status} ${res.statusText}`)
+    }
+    return await res.blob()
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`${errorMessage}超时（${Math.round(timeoutMs / 1000)} 秒），请检查网络后重试`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
  * 上传导出 zip 包到目标实例的 /api/import/importSY
+ *
+ * - Mixed Content（HTTPS 页面 → HTTP 目标）：直接通过内核代理转发；
+ * - 常规场景：浏览器直接 FormData 上传，网络层失败（CORS/私网限制等 TypeError）
+ *   时降级内核代理转发；超时中止属于"结果未知"（请求可能已到达并完成导入），
+ *   不做降级重发，避免在目标端产生重复导入。
  */
 async function uploadSYToTarget(
   targetUrl: string,
@@ -42,12 +90,13 @@ async function uploadSYToTarget(
   filename: string,
   notebookId: string,
   toPath: string,
+  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
 ): Promise<void> {
   const cleanUrl = cleanBaseUrl(targetUrl)
 
   // 若当前为 HTTPS 页面且目标为 HTTP，通过内核代理转发上传，避免 Mixed Content
   if (isMixedContent(cleanUrl)) {
-    await uploadSYViaProxy(cleanUrl, token, zipBlob, filename, notebookId, toPath)
+    await uploadSYViaProxy(cleanUrl, token, zipBlob, filename, notebookId, toPath, timeoutMs)
     return
   }
 
@@ -57,19 +106,39 @@ async function uploadSYToTarget(
   formData.append('notebook', notebookId)
   formData.append('toPath', toPath)
 
-  const res = await fetch(`${cleanUrl}/api/import/importSY`, {
-    method: 'POST',
-    headers: createHeaders(token),
-    body: formData,
-  })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${cleanUrl}/api/import/importSY`, {
+      method: 'POST',
+      headers: createHeaders(token),
+      body: formData,
+      signal: controller.signal,
+    })
 
-  if (!res.ok) {
-    throw new Error(`上传目标库失败: HTTP ${res.status}`)
-  }
+    if (!res.ok) {
+      throw new UploadRejectedError(`上传目标库失败: HTTP ${res.status}`)
+    }
 
-  const json = await res.json().catch(() => null)
-  if (!json || json.code !== 0) {
-    throw new Error(`目标库导入失败: ${json?.msg || '未知错误'}`)
+    const json = await res.json().catch(() => null)
+    if (!json || json.code !== 0) {
+      throw new UploadRejectedError(`目标库导入失败: ${json?.msg || '未知错误'}`)
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`上传目标库超时（${Math.round(timeoutMs / 1000)} 秒），请检查目标实例负载后重试`)
+    }
+    if (err instanceof UploadRejectedError) {
+      throw err
+    }
+    if (err instanceof TypeError) {
+      // 网络层失败（CORS/私网限制等请求未发出的场景）：降级内核代理转发
+      await uploadSYViaProxy(cleanUrl, token, zipBlob, filename, notebookId, toPath, timeoutMs)
+      return
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -83,6 +152,7 @@ async function uploadSYViaProxy(
   filename: string,
   notebookId: string,
   toPath: string,
+  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
 ): Promise<void> {
   const boundary = `----WebKitFormBoundary${Math.random().toString(36).substring(2)}${Date.now().toString(36)}`
   const arrayBuffer = await zipBlob.arrayBuffer()
@@ -117,7 +187,7 @@ async function uploadSYViaProxy(
   const proxyRes: any = await fetchSyncPost('/api/network/forwardProxy', {
     url: `${cleanUrl}/api/import/importSY`,
     method: 'POST',
-    timeout: 60000,
+    timeout: timeoutMs,
     contentType: `multipart/form-data; boundary=${boundary}`,
     payloadEncoding: 'base64',
     payload: base64Data,
@@ -125,7 +195,7 @@ async function uploadSYViaProxy(
   })
 
   if (!proxyRes || proxyRes.code !== 0 || !proxyRes.data) {
-    throw new Error(`内核转发上传失败: ${proxyRes?.msg || '未知错误'}`)
+    throw new UploadRejectedError(`内核转发上传失败: ${proxyRes?.msg || '未知错误'}`)
   }
 
   let importJson: any = null
@@ -134,7 +204,7 @@ async function uploadSYViaProxy(
   } catch {}
 
   if (!importJson || importJson.code !== 0) {
-    throw new Error(`目标库导入失败: ${importJson?.msg || '未知错误'}`)
+    throw new UploadRejectedError(`目标库导入失败: ${importJson?.msg || '未知错误'}`)
   }
 }
 
@@ -519,6 +589,7 @@ export async function transportDoc(
   docId: string,
   docTitle: string,
   config: TargetInstanceConfig,
+  options?: TransportOptions,
 ): Promise<string> {
   const cleanUrl = cleanBaseUrl(config.targetUrl)
   if (!cleanUrl) {
@@ -550,15 +621,15 @@ export async function transportDoc(
     throw new Error(`导出文档失败: ${exportRes.msg || '未知错误'}`)
   }
 
-  // 2. 获取内核导出的临时 zip 文件的二进制流
+  // 2. 获取内核导出的临时 zip 文件的二进制流（带超时，防止挂起导致编排卡死）
   const zipUrl = exportRes.data.zip
-  const fileRes = await fetch(zipUrl)
-  if (!fileRes.ok) {
-    throw new Error(`下载导出包失败: ${fileRes.status} ${fileRes.statusText}`)
-  }
-  const zipBlob = await fileRes.blob()
+  const zipBlob = await fetchBlobWithTimeout(
+    zipUrl,
+    options?.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
+    '下载导出包失败',
+  )
 
-  // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理）
+  // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
   const safeTitle = (docTitle || 'document').replace(/[\\/:*?"<>|]/g, '_')
   await uploadSYToTarget(
     cleanUrl,
@@ -567,6 +638,7 @@ export async function transportDoc(
     `${safeTitle}.sy.zip`,
     config.targetNotebookId,
     targetInfo.importToPath,
+    options?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS,
   )
 
   // 4. 轮询获取目标库真正刚导入生成的新文档节点
@@ -607,6 +679,7 @@ export async function transportDoc(
 export async function transportDocs(
   docIds: string[],
   config: TargetInstanceConfig,
+  options?: TransportOptions,
 ): Promise<string> {
   if (!docIds.length) return '/'
   if (docIds.length === 1) {
@@ -666,15 +739,15 @@ export async function transportDocs(
     throw new Error(`批量导出文档失败: ${exportRes.msg || '未知错误'}`)
   }
 
-  // 2. 获取内核导出的临时 zip 文件的二进制流
+  // 2. 获取内核导出的临时 zip 文件的二进制流（带超时，防止挂起导致编排卡死）
   const zipUrl = exportRes.data.zip
-  const fileRes = await fetch(zipUrl)
-  if (!fileRes.ok) {
-    throw new Error(`下载批量导出包失败: ${fileRes.status} ${fileRes.statusText}`)
-  }
-  const zipBlob = await fileRes.blob()
+  const zipBlob = await fetchBlobWithTimeout(
+    zipUrl,
+    options?.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
+    '下载批量导出包失败',
+  )
 
-  // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理）
+  // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
   await uploadSYToTarget(
     cleanUrl,
     config.apiToken,
@@ -682,6 +755,7 @@ export async function transportDocs(
     `batch_docs_${Date.now()}.sy.zip`,
     config.targetNotebookId,
     targetInfo.importToPath,
+    options?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS,
   )
 
   // 4. 若目标保存位置不是根节点，解析目标端真正新生成的所有文档 ID 并批量移动
