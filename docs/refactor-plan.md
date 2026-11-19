@@ -71,9 +71,11 @@
 
 ## 7. 下一步
 
-1. （可选）探测模块 `discovery.ts` 的专项测试（`autoDiscoverInstances` 梯级扫描/去重/协议优先）——RF-002 执行时因聚焦编排链路未纳入
-2. （可选）`SettingDialog.vue` 样式与模板过长，可后续按功能块拆分为子组件
+1. ~~探测模块 `discovery.ts` 的专项测试~~ ✅ 已完成（`1b7e568`，28 用例）
+2. ~~`SettingDialog.vue` 样式与模板拆分为子组件~~ ✅ 已完成（`65c01df`，拆出 DiscoveryStatusBar / InstanceList，877 → 661 行）
 3. ~~`kernel.ts` 模板示例是否删除~~ ✅ 已决策并于状态机修复轮删除（见第 8 节）
+
+> 第 7 节遗留项已全部闭环。
 
 ## 8. 隐式状态机修复轮（2026-11-20）
 
@@ -97,3 +99,14 @@
 SM-19（传送取消入口）经用户评审维持现状：SM-04 修复后各网络阶段均有超时上限，最坏等待有界，取消机制的收益/复杂度比不高。
 
 最终验证：`pnpm typecheck` ✓ / `pnpm test` **109 passed**（7 文件）✓ / `pnpm build` + `verify:package` 产物校验 ✓（package.zip 10 条目）。
+
+## 9. 遗留项改进轮（2026-11-20）
+
+关闭第 7 节全部遗留项：
+
+| 提交 | 范围 | 内容 |
+| --- | --- | --- |
+| `1b7e568` | test(discovery) | 探测模块专项测试 28 用例：单实例探测与鉴权甄别、自身判定与端口归一化、系统 port.json 读取（window.require 桩模拟 Electron 环境）、梯级扫描编排（preferred 端口优先/自身排除/协议优先与 https 降级顺序/网段兜底扫描/发现后中止语义/外部域名不盲扫/signal 预先中止） |
+| `65c01df` | refactor(setting) | SettingDialog 拆分：探测状态栏与多实例列表抽为 `components/setting/` 子组件（props 下行/事件上行，零行为变化），877 → 661 行，既有组件集成测试零改动通过 |
+
+最终验证：`pnpm typecheck` ✓ / `pnpm test` **137 passed**（8 文件）✓ / `pnpm build` + `verify:package` ✓。

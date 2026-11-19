@@ -1,6 +1,6 @@
 # 项目结构
 
-> 最后更新：2026-11-20（状态机修复轮 SM-01~SM-18 完成、kernel.ts 移除后刷新）
+> 最后更新：2026-11-20（状态机修复轮 + 遗留项改进：discovery 专项测试、设置面板子组件拆分、kernel.ts 移除后刷新）
 >
 > 本文档描述「传送门（siyuan-instance-transport）」插件的模块结构与职责映射。
 > 重构过程与决策记录见 [refactor-plan.md](./refactor-plan.md)，状态机分析与修复跟踪见 [state-machine-analysis.md](./state-machine-analysis.md)。
@@ -25,7 +25,9 @@ siyuan-instance-transport/
 | --- | --- | --- | --- |
 | `src/index.ts` | 451 | 插件入口：SVG 图标注册、doctree/editor/breadcrumb 菜单事件、快捷键命令与顶栏入口、配置加载/保存（`loadPluginConfig` 带 revision 仲裁 / `savePluginConfig` 先落盘后更新内存）、自动重探测重试（`executeWithAutoRedetect`/`redetectAndUpdateTarget`，切换目标显式提示）、传送编排公共流程（`runTransportFlow`：稳定 messageId 进度原地更新 + `hideMessage` 关闭 + 120s 安全兜底） | `InstanceTransportPlugin`（default） |
 | `src/main.ts` | 75 | 设置弹窗生命周期：`openSettingDialog` 创建/复用 Dialog + Vue app 挂载卸载；模块级插件单例 | `openSettingDialog`、`setPlugin`、`getPlugin` |
-| `src/components/SettingDialog.vue` | 877 | 设置面板 UI：实例名/地址/Token/目标路径表单、连接测试（含残留 Token 401 容错重试）、自动探测交互与多实例选择（onFound 仅在未选定地址时自动选定）、自动保存 300ms 防抖 + 卸载 flush、`isUnmounted` 卸载续体守卫、笔记本未匹配保留原选择并提示 | default 组件 |
+| `src/components/SettingDialog.vue` | 661 | 设置面板 UI：实例名/Token/目标路径表单、连接测试（含残留 Token 401 容错重试）、探测编排状态与自动保存治理（300ms 防抖 + 卸载 flush、`isUnmounted` 卸载续体守卫、笔记本未匹配保留原选择并提示）；探测状态栏与多实例列表已拆分为子组件 | default 组件 |
+| `src/components/setting/DiscoveryStatusBar.vue` | 135 | 探测状态展示子组件：状态文案（探测中/当前目标/已选定/已发现数量）+ 重新探测按钮（props 下行，`refresh` 事件上行） | default 组件 |
+| `src/components/setting/InstanceList.vue` | 136 | 多实例候选选择子组件：实例列表（本机/局域网/版本/需 Token 徽标）+ 选中态（纯展示，`select` 事件上行） | default 组件 |
 | `src/services/targetClient.ts` | 175 | **目标实例 HTTP 传输层**：直连 fetch 优先、Mixed Content（HTTPS→HTTP）自动走思源内核 forwardProxy、CORS 失败无缝降级代理、鉴权头构造、外部 signal 中止监听用后移除 | `postToTarget`、`cleanBaseUrl`、`createHeaders`、`isMixedContent`、`STALE_TOKEN_HINT`、`isStaleTokenError` |
 | `src/services/discovery.ts` | 359 | **实例自动探测**：梯级 1 本机端口（系统 port.json 动态端口 + 固定端口 + 历史端口）、梯级 2 局域网网段分批扫描，严格排除自身并按 Host:Port 去重 | `autoDiscoverInstances`、`autoDiscoverInstance`、`checkIsSiyuanInstance`、`isCurrentInstance`、`getLocalSiyuanPortsFromSystem` |
 | `src/services/transportService.ts` | 1047 | **传送编排（阶段状态机）**：目标路径确保存在（`ensureTargetPathExists`，createDocWithMd 失败重查 TOCTOU 兜底）、.sy.zip 导出→超时下载→上传（Mixed Content 代理 + CORS 降级 + 结果未知不重发）→轮询定位→`moveDocsByID` 精确移动→目标端联动；以"已导入"为分水岭的模块级导入尝试记录（`resetImportAttempts`）支撑重试幂等；批量部分失败如实报告与 `onProgress` 进度回调（`TransportOptions`）；笔记本拉取（`fetchTargetNotebooks`，status 0 映射连接性文案）；并导出 `TransportService` 兼容门面类 | `transportDoc`、`transportDocs`、`ensureTargetPathExists`、`moveDocsByID`、`fetchTargetNotebooks`、`normalizePath`、`TransportOptions`、`resetImportAttempts`、`TransportService`（兼容门面） |
@@ -68,11 +70,12 @@ index.ts（编排入口）
 | `tests/services/transportService.orchestration.test.ts` | 43 | 传输层 `postToTarget`（JSON/非 JSON/HTTP 错误/代理降级/signal 监听清理）、`fetchTargetNotebooks`（401 容错分支/status 0 连接文案）、`transportDoc` / `transportDocs` 完整编排（导出→导入→轮询→移动→联动，含失败路径与非根路径创建）、SQL 参数转义、**幂等恢复**（poll 超时重试复用已导入/上传结果未知甄别/明确拒绝全新重试/批量全部定位失败重试/部分失败进度报告）、目标路径创建 TOCTOU 兜底、移动结果轮询验证（SM-17） |
 | `tests/services/staleTokenError.test.ts` | 5 | `STALE_TOKEN_HINT` 文案一致性 + `isStaleTokenError` 判定 |
 | `tests/utils/activeDoc.test.ts` | 22 | DOM 五种提取策略、候选选择器优先级、上下文优先组合入口、`resolveActiveDocIdDetailed` 置信来源标注（SM-18） |
+| `tests/services/discovery.test.ts` | 28 | 实例探测模块：`checkIsSiyuanInstance`（版本/needToken 二段甄别/情况 2/非思源服务）、`isCurrentInstance`（回环等价/端口归一化/外部域名）、`getLocalSiyuanPortsFromSystem`（window.require 桩：存活/退出进程过滤、无效端口、去重、缺失与非法文件）、`autoDiscoverInstances`（preferred 优先/自身排除/onFound/协议优先与降级顺序/网段兜底扫描/中止语义/外部域名不盲扫） |
 | `tests/utils/sql.test.ts` | 3 | `escapeSqlLiteral` 单引号成对转义/原样返回/空值归一化 |
 | `tests/index.transportFlow.test.ts` | 15 | 插件入口编排：进度消息 messageId 原地更新与 `hideMessage` 关闭、成功/失败提示时序、未配置引导、命令上下文传送、低置信度兜底确认流程（SM-18）、配置治理（savePluginConfig 落盘顺序/revision 仲裁）与自动重探测切换提示 |
 | `tests/components/SettingDialog.test.ts` | 10 | 设置面板连接测试：名称同步/未匹配保留原选择并提示/空列表/残留 Token 自动清除重试/失败保留 Token、自动保存防抖与卸载 flush、卸载后探测续体终止（@vue/test-utils 挂载，fake timers 仅替换 setTimeout/clearTimeout） |
 
-运行方式：`pnpm test`（单次）/ `pnpm test:watch`（监视模式）。当前共 **109 用例**。
+运行方式：`pnpm test`（单次）/ `pnpm test:watch`（监视模式）。当前共 **137 用例**。
 
 ## 4. 构建与脚本
 
