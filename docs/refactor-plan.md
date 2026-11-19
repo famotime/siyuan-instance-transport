@@ -74,3 +74,23 @@
 1. （可选）探测模块 `discovery.ts` 的专项测试（`autoDiscoverInstances` 梯级扫描/去重/协议优先）——RF-002 执行时因聚焦编排链路未纳入
 2. （可选）`SettingDialog.vue` 样式与模板过长，可后续按功能块拆分为子组件
 3. （可选）`kernel.ts` 模板示例是否删除，需用户单独决策（涉及 `plugin.json#kernels` 与 vite lib entry）
+
+## 8. 隐式状态机修复轮（2026-11-20）
+
+针对 [state-machine-analysis.md](./state-machine-analysis.md) 识别的 19 项隐式状态机问题（SM-01~SM-19）逐项修复，分步提交：
+
+| 提交 | 范围 | 修复内容 | 跟踪项 |
+| --- | --- | --- | --- |
+| `c8b538d` | docs | 落盘分析报告与修复跟踪表 | — |
+| `051eb39` | fix(transport) | SQL 字面量统一转义（新增 `utils/sql.ts#escapeSqlLiteral` 覆盖全部拼接点） | SM-01 |
+| `1ba28d9` | fix(client) | 内核代理失败语义保留（status 0 → 连接性文案）+ signal 监听器用后移除 | SM-02/03 |
+| `c743449` | fix(transport) | 导出包下载/上传补超时；直连上传 CORS 降级代理；超时中止不重发避免重复导入 | SM-04/05 |
+| `e7314b1` | fix(transport) | **传送编排阶段状态机与幂等恢复**（模块级导入尝试记录 / 确定性拒绝 vs 结果未知分类 / 批量甄别）+ 批量部分失败如实报告 + 进度消息 messageId 化与 120s 安全兜底 | SM-06/07/15/16 |
+| `f09d872` | fix(transport) | createDocWithMd 竞态兜底（失败重查降级），抽出 `queryTargetIdsByHPath` 复用 | SM-08 |
+| `3e08d94` | fix(plugin) | savePluginConfig 先落盘后更新内存 + config.revision 同步仲裁 + 重探测切换显式提示 | SM-09/10/11 |
+| `1902129` | fix(setting) | 设置面板 isUnmounted 卸载守卫 + 自动保存 300ms 防抖与卸载 flush + 笔记本未匹配保留原选择并提示 + onFound 选择收敛 | SM-12/13/14 |
+| 最终提交 | docs | 刷新本文档、project-structure.md、analysis 状态表 | 收尾 |
+
+暂缓项（涉及 UX 产品决策或缺乏内核支撑，留待单独评审）：SM-17（100ms 定时缓冲）、SM-18（activeDoc 低优先级兜底）、SM-19（传送取消入口）。
+
+最终验证：`pnpm typecheck` ✓ / `pnpm test` **98 passed**（7 文件）✓ / `pnpm build` + `verify:package` 产物校验 ✓。
