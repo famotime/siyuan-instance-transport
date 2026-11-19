@@ -6,6 +6,16 @@
  */
 import type { ICommandContext } from 'siyuan'
 
+/** 活动文档解析结果（含置信来源标注） */
+export interface ActiveDocResolution {
+  docId: string
+  /**
+   * 是否通过低优先级全局兜底解析（全局 protyle 选择器 / 面包屑 / 全局 data-doc-id）。
+   * 为 true 时焦点不明确，可能解析到非当前窗口的文档，调用方应先向用户确认
+   */
+  fromFallback: boolean
+}
+
 /**
  * 从单个 protyle HTML 节点中解析 rootID
  */
@@ -44,54 +54,73 @@ export function extractRootIdFromElement(el: Element | null): string | undefined
   return undefined
 }
 
+/** 按选择器查找首个可解析出 rootID 的元素 */
+function extractFirstRootId(selector: string): string | undefined {
+  const elements = document.querySelectorAll(selector)
+  for (let i = 0; i < elements.length; i++) {
+    const id = extractRootIdFromElement(elements[i])
+    if (id) return id
+  }
+  return undefined
+}
+
+/** 高置信度选择器：范围限定在激活窗口 / 焦点 Tab 内 */
+const FOCUSED_SELECTORS = [
+  // 激活窗口中未隐藏的 protyle 编辑器
+  '.layout__wnd--active .protyle:not(.fn__none)',
+  // 激活 Tab 页签中的 protyle 编辑器
+  '.layout__wnd--active .layout-tab-container:not(.fn__none) .protyle',
+  // 当前获取焦点的 Tab 项对应的 protyle
+  '.item--focus + .layout-tab-container .protyle',
+  // 中心布局激活窗口中的 protyle
+  '#layouts .layout__wnd--active .protyle',
+]
+
+/**
+ * 按候选选择器优先级在 DOM 中查找活动文档，并标注置信来源
+ */
+export function resolveActiveDocIdFromDomDetailed(): ActiveDocResolution | undefined {
+  // 1. 高置信度：激活窗口/焦点 Tab 范围内的 protyle
+  for (const selector of FOCUSED_SELECTORS) {
+    const id = extractFirstRootId(selector)
+    if (id) return { docId: id, fromFallback: false }
+  }
+
+  // 2. 低优先级兜底（焦点不明确，可能是非当前窗口的文档，调用方应确认）：
+  //    全局未隐藏 protyle → 全局任意 protyle → 面包屑 → 全局 data-doc-id
+  const fallbackId =
+    extractFirstRootId('.protyle:not(.fn__none)')
+    ?? extractFirstRootId('.protyle')
+    ?? document.querySelector('.protyle-breadcrumb__bar .protyle-breadcrumb__item[data-node-id]')?.getAttribute('data-node-id')
+    ?? document.querySelector('[data-doc-id]')?.getAttribute('data-doc-id')
+    ?? undefined
+  if (fallbackId) return { docId: fallbackId, fromFallback: true }
+
+  return undefined
+}
+
 /**
  * 按候选选择器优先级在 DOM 中查找最可能的活动 Protyle 编辑器文档 ID
  */
 export function resolveActiveDocIdFromDom(): string | undefined {
-  // 1. 按优先级在 DOM 中查找最可能的活动 Protyle 编辑器容器
-  const candidateSelectors = [
-    // 激活窗口中未隐藏的 protyle 编辑器
-    '.layout__wnd--active .protyle:not(.fn__none)',
-    // 激活 Tab 页签中的 protyle 编辑器
-    '.layout__wnd--active .layout-tab-container:not(.fn__none) .protyle',
-    // 当前获取焦点的 Tab 项对应的 protyle
-    '.item--focus + .layout-tab-container .protyle',
-    // 中心布局激活窗口中的 protyle
-    '#layouts .layout__wnd--active .protyle',
-    // 全局任何未隐藏的 protyle 编辑器 (常见于顶栏点击时)
-    '.protyle:not(.fn__none)',
-    // 全局任意 protyle 编辑器
-    '.protyle',
-  ]
+  return resolveActiveDocIdFromDomDetailed()?.docId
+}
 
-  for (const selector of candidateSelectors) {
-    const elements = document.querySelectorAll(selector)
-    for (let i = 0; i < elements.length; i++) {
-      const id = extractRootIdFromElement(elements[i])
-      if (id) return id
-    }
+/**
+ * 多重策略获取当前活动的文档 ID（含置信来源标注）：
+ * 命令上下文与激活窗口范围选择器为高置信度；全局兜底命中标注 fromFallback
+ */
+export function resolveActiveDocIdDetailed(context?: ICommandContext): ActiveDocResolution | undefined {
+  // 1. 尝试从快捷键或菜单命令上下文获取（高置信度）
+  if (context?.protyle?.block?.rootID) {
+    return { docId: context.protyle.block.rootID, fromFallback: false }
   }
-
-  // 2. 尝试从顶部面包屑按钮获取 (面包屑项通常包含 data-node-id)
-  const breadcrumbItem = document.querySelector('.protyle-breadcrumb__bar .protyle-breadcrumb__item[data-node-id]')
-  const breadcrumbId = breadcrumbItem?.getAttribute('data-node-id')
-  if (breadcrumbId) return breadcrumbId
-
-  // 3. 尝试全局任意带 data-doc-id 的元素
-  const globalDocIdNode = document.querySelector('[data-doc-id]')
-  const globalDocId = globalDocIdNode?.getAttribute('data-doc-id')
-  if (globalDocId) return globalDocId
-
-  return undefined
+  return resolveActiveDocIdFromDomDetailed()
 }
 
 /**
  * 多重策略获取当前活动的文档 ID：优先命令上下文，其次 DOM 探测
  */
 export function resolveActiveDocId(context?: ICommandContext): string | undefined {
-  // 1. 尝试从快捷键或菜单命令上下文获取
-  if (context?.protyle?.block?.rootID) {
-    return context.protyle.block.rootID
-  }
-  return resolveActiveDocIdFromDom()
+  return resolveActiveDocIdDetailed(context)?.docId
 }

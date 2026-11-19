@@ -5,6 +5,7 @@ vi.mock('siyuan', () => ({
   fetchSyncPost: vi.fn(),
   showMessage: vi.fn(() => 'transport-progress-mock'),
   hideMessage: vi.fn(),
+  confirm: vi.fn(),
   getFrontend: vi.fn(() => 'desktop'),
   // 插件基类的数据持久化方法（savePluginConfig/loadPluginConfig 依赖）
   Plugin: class Plugin {
@@ -25,13 +26,14 @@ vi.mock('siyuan', () => ({
   },
 }))
 
-import { fetchSyncPost, hideMessage, showMessage } from 'siyuan'
+import { confirm, fetchSyncPost, hideMessage, showMessage } from 'siyuan'
 import InstanceTransportPlugin from '@/index'
 import { TransportService } from '@/services/transportService'
 import type { TargetInstanceConfig } from '@/types/transport'
 
 const mockedShow = vi.mocked(showMessage)
 const mockedHide = vi.mocked(hideMessage)
+const mockedConfirm = vi.mocked(confirm)
 const mockedKernelPost = vi.mocked(fetchSyncPost)
 
 const URLS = {
@@ -161,6 +163,7 @@ beforeEach(() => {
   window.happyDOM?.setURL('http://127.0.0.1:6806')
   mockedShow.mockClear()
   mockedHide.mockClear()
+  mockedConfirm.mockReset()
   mockedKernelPost.mockReset()
   // 编排幂等记录为模块级状态，每个用例前重置
   TransportService.resetImportAttempts()
@@ -181,7 +184,7 @@ describe('插件传送编排（RF-004 入口层）', () => {
     expect(mockedKernelPost).not.toHaveBeenCalledWith(URLS.exportSY, expect.anything())
   })
 
-  it('transportCurrentDoc：命令上下文中的文档被传送', async () => {
+  it('transportCurrentDoc：命令上下文中的文档被传送（高置信度不弹确认）', async () => {
     const plugin = await makePlugin(makeConfig())
     stubSingleDocHappyPath()
 
@@ -195,6 +198,57 @@ describe('插件传送编排（RF-004 入口层）', () => {
     expect(successCall?.[1]).toBe(6000)
     // 进度消息已通过 hideMessage 可靠关闭
     expect(mockedHide).toHaveBeenCalledWith(expect.stringMatching(/^transport-progress/))
+    // 高置信度解析不触发确认弹窗
+    expect(mockedConfirm).not.toHaveBeenCalled()
+  })
+
+  it('transportCurrentDoc：低置信度兜底命中时先确认再传送（SM-18）', async () => {
+    const plugin = await makePlugin(makeConfig())
+    stubSingleDocHappyPath()
+    // 仅存在全局 protyle（无激活窗口标记）：走低优先级兜底
+    document.body.innerHTML = '<div class="protyle"><span data-doc-id="doc1"></span></div>'
+    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+      if (url === URLS.sql) {
+        return { code: 0, msg: '', data: [{ content: 'T1' }] }
+      }
+      if (url === URLS.exportSY) {
+        return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' } }
+      }
+      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+    })
+    mockedConfirm.mockImplementation((_title, _text, onConfirm) => {
+      onConfirm?.({} as any)
+    })
+
+    await plugin.transportCurrentDoc()
+
+    // 确认弹窗展示解析到的文档标题，确认后完成传送
+    expect(mockedConfirm).toHaveBeenCalledTimes(1)
+    expect(String(mockedConfirm.mock.calls[0][1])).toContain('《T1》')
+    expect(mockedKernelPost).toHaveBeenCalledWith(URLS.exportSY, { id: 'doc1' })
+    const successCall = mockedShow.mock.calls.find(([msg]) => String(msg).includes('已成功传送'))
+    expect(successCall).toBeTruthy()
+  })
+
+  it('transportCurrentDoc：低置信度兜底确认取消时不传送', async () => {
+    const plugin = await makePlugin(makeConfig())
+    stubSingleDocHappyPath()
+    document.body.innerHTML = '<div class="protyle"><span data-doc-id="doc1"></span></div>'
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.sql) {
+        return { code: 0, msg: '', data: [{ content: 'T1' }] }
+      }
+      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+    })
+    mockedConfirm.mockImplementation((_title, _text, _onConfirm, onCancel) => {
+      onCancel?.({} as any)
+    })
+
+    await plugin.transportCurrentDoc()
+
+    expect(mockedConfirm).toHaveBeenCalledTimes(1)
+    expect(mockedShow).toHaveBeenCalledWith('已取消传送', 3000, 'info')
+    expect(mockedKernelPost).not.toHaveBeenCalledWith(URLS.exportSY, expect.anything())
   })
 
   it('handleTransportDoc：进度提示 → 成功提示 → 关闭进度消息', async () => {

@@ -1,10 +1,10 @@
 import type { ICommandContext, TPluginDataChangeReason } from 'siyuan'
-import { fetchSyncPost, getFrontend, hideMessage, Plugin, showMessage } from 'siyuan'
+import { confirm, fetchSyncPost, getFrontend, hideMessage, Plugin, showMessage } from 'siyuan'
 import PluginInfoString from '@/../plugin.json'
 import { openSettingDialog } from '@/main'
 import { isStaleTokenError, TransportService } from '@/services/transportService'
 import { DEFAULT_CONFIG, type TargetInstanceConfig, type TargetNotebook } from '@/types/transport'
-import { resolveActiveDocId } from '@/utils/activeDoc'
+import { resolveActiveDocIdDetailed } from '@/utils/activeDoc'
 import { escapeSqlLiteral } from '@/utils/sql'
 import '@/index.scss'
 
@@ -208,15 +208,35 @@ export default class InstanceTransportPlugin extends Plugin {
 
   /**
    * 传送当前活动的文档
+   *
+   * 低置信度兜底命中（焦点不明确时的全局 protyle/面包屑解析）可能拿到
+   * 非当前窗口的文档，先弹出确认框再传送，避免静默传错（SM-18）
    */
   public async transportCurrentDoc(context?: ICommandContext) {
-    const activeDocId = resolveActiveDocId(context)
+    const resolution = resolveActiveDocIdDetailed(context)
 
-    if (activeDocId) {
-      await this.handleTransportDoc(activeDocId)
-    } else {
+    if (!resolution) {
       showMessage('未检测到当前活动的文档编辑器', 3000, 'info')
+      return
     }
+
+    if (resolution.fromFallback) {
+      const docTitle = await this.getDocTitle(resolution.docId)
+      const confirmed = await new Promise<boolean>((resolve) => {
+        confirm(
+          '传送门：确认传送目标',
+          `当前未能定位明确的焦点窗口，解析到的文档为《${docTitle}》。\n是否传送该文档至目标实例？`,
+          () => resolve(true),
+          () => resolve(false),
+        )
+      })
+      if (!confirmed) {
+        showMessage('已取消传送', 3000, 'info')
+        return
+      }
+    }
+
+    await this.handleTransportDoc(resolution.docId)
   }
 
   /**

@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   extractRootIdFromElement,
   resolveActiveDocId,
+  resolveActiveDocIdDetailed,
   resolveActiveDocIdFromDom,
+  resolveActiveDocIdFromDomDetailed,
 } from '@/utils/activeDoc'
 
 beforeEach(() => {
@@ -125,5 +127,64 @@ describe('resolveActiveDocId（组合入口）', () => {
     expect(resolveActiveDocId(undefined)).toBe('id-from-dom')
     expect(resolveActiveDocId({} as any)).toBe('id-from-dom')
     expect(resolveActiveDocId({ protyle: {} } as any)).toBe('id-from-dom')
+  })
+})
+
+describe('resolveActiveDocIdDetailed（置信来源标注，SM-18）', () => {
+  it('命令上下文解析为高置信度', () => {
+    const context = { protyle: { block: { rootID: 'id-context' } } } as any
+    expect(resolveActiveDocIdDetailed(context)).toEqual({ docId: 'id-context', fromFallback: false })
+  })
+
+  it('激活窗口范围选择器命中为高置信度', () => {
+    document.body.innerHTML = `
+      <div class="layout__wnd--active">
+        <div class="protyle" id="p1">
+          <div class="protyle-title" data-node-id="id-focused"></div>
+        </div>
+      </div>
+    `
+    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-focused', fromFallback: false })
+  })
+
+  it('全局未隐藏 protyle 兜底命中标注 fromFallback', () => {
+    document.body.innerHTML = `
+      <div class="protyle" id="p-global">
+        <span data-doc-id="id-global-fallback"></span>
+      </div>
+    `
+    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-global-fallback', fromFallback: true })
+  })
+
+  it('面包屑兜底命中标注 fromFallback', () => {
+    document.body.innerHTML = `
+      <div class="protyle-breadcrumb__bar">
+        <span class="protyle-breadcrumb__item" data-node-id="id-crumb"></span>
+      </div>
+    `
+    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-crumb', fromFallback: true })
+  })
+
+  it('全局 data-doc-id 兜底命中标注 fromFallback', () => {
+    document.body.innerHTML = '<div data-doc-id="id-global"></div>'
+    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-global', fromFallback: true })
+  })
+
+  it('空 DOM 返回 undefined', () => {
+    expect(resolveActiveDocIdDetailed()).toBeUndefined()
+    expect(resolveActiveDocIdFromDomDetailed()).toBeUndefined()
+  })
+
+  it('高置信度选择器优先于兜底选择器', () => {
+    document.body.innerHTML = `
+      <div data-doc-id="id-global"></div>
+      <div class="layout__wnd--active">
+        <div class="protyle">
+          <div class="protyle-title" data-node-id="id-focused"></div>
+        </div>
+      </div>
+    `
+    const resolution = resolveActiveDocIdDetailed()
+    expect(resolution).toEqual({ docId: 'id-focused', fromFallback: false })
   })
 })
