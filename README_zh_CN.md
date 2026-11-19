@@ -119,6 +119,21 @@
 
 ---
 
+## 🛠️ 本地开发
+
+```bash
+pnpm install       # 安装依赖（仅支持 pnpm）
+pnpm dev           # 监视构建；配置 VITE_SIYUAN_WORKSPACE_PATH 可直接部署到思源工作区
+pnpm build         # 生产构建 + package.zip 产物校验
+pnpm typecheck     # TypeScript 类型检查
+pnpm test          # 运行自动化测试套件（Vitest + happy-dom）
+pnpm test:watch    # 监视模式运行测试
+```
+
+测试用例位于 `tests/`，覆盖传输层、传送编排、活动文档解析与设置面板交互。模块结构详见 [docs/project-structure.md](./docs/project-structure.md)，重构记录详见 [docs/refactor-plan.md](./docs/refactor-plan.md)。
+
+---
+
 ## 📄 开源许可
 
 本项目遵循 [MIT License](./LICENSE) 开源协议。欢迎提交 Issue 与 Pull Request！

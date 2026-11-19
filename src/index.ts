@@ -2,8 +2,9 @@ import type { ICommandContext, TPluginDataChangeReason } from 'siyuan'
 import { fetchSyncPost, getFrontend, Plugin, showMessage } from 'siyuan'
 import PluginInfoString from '@/../plugin.json'
 import { openSettingDialog } from '@/main'
-import { TransportService } from '@/services/transportService'
+import { isStaleTokenError, TransportService } from '@/services/transportService'
 import { DEFAULT_CONFIG, type TargetInstanceConfig, type TargetNotebook } from '@/types/transport'
+import { resolveActiveDocId } from '@/utils/activeDoc'
 import '@/index.scss'
 
 // 注册插件专属 SVG 图标（支持自适应主题）
@@ -26,11 +27,6 @@ const { version } = PluginInfo
 
 export default class InstanceTransportPlugin extends Plugin {
   public isMobile: boolean
-  public isBrowser: boolean
-  public isLocal: boolean
-  public isElectron: boolean
-  public isInWindow: boolean
-  public platform: SyFrontendTypes
   public readonly version = version
 
   /** 插件运行时配置 */
@@ -42,21 +38,7 @@ export default class InstanceTransportPlugin extends Plugin {
     // 1. 注册专属图标
     this.addIcons(TRANSPORT_ICON_SVG)
 
-    const frontEnd = getFrontend()
-    this.platform = frontEnd as SyFrontendTypes
-    this.isMobile = frontEnd === 'mobile' || frontEnd === 'browser-mobile'
-    this.isBrowser = frontEnd.includes('browser')
-    this.isLocal =
-      location.href.includes('127.0.0.1')
-      || location.href.includes('localhost')
-    this.isInWindow = location.href.includes('window.html')
-
-    try {
-      require('@electron/remote').require('@electron/remote/main')
-      this.isElectron = true
-    } catch {
-      this.isElectron = false
-    }
+    this.isMobile = getFrontend() === 'mobile' || getFrontend() === 'browser-mobile'
 
     // 2. 加载持久化配置
     await this.loadPluginConfig()
@@ -209,95 +191,13 @@ export default class InstanceTransportPlugin extends Plugin {
    * 传送当前活动的文档
    */
   public async transportCurrentDoc(context?: ICommandContext) {
-    const activeDocId = this.getActiveDocId(context)
+    const activeDocId = resolveActiveDocId(context)
 
     if (activeDocId) {
       await this.handleTransportDoc(activeDocId)
     } else {
       showMessage('未检测到当前活动的文档编辑器', 3000, 'info')
     }
-  }
-
-  /**
-   * 多重策略获取当前活动的文档 ID
-   */
-  private getActiveDocId(context?: ICommandContext): string | undefined {
-    // 1. 尝试从快捷键或菜单命令上下文获取
-    if (context?.protyle?.block?.rootID) {
-      return context.protyle.block.rootID
-    }
-
-    // 辅助工具：从单个 protyle HTML 节点中解析 rootID
-    const extractRootId = (el: Element | null): string | undefined => {
-      if (!el) return undefined
-
-      // A. 思源原生将 Protyle 实例绑定在 element.protyle 上
-      const protyleObj = (el as any).protyle
-      if (protyleObj?.block?.rootID) {
-        return protyleObj.block.rootID
-      }
-      if (protyleObj?.options?.blockId) {
-        return protyleObj.options.blockId
-      }
-
-      // B. 尝试从文档标题节点的 data-node-id 获取（标题块的 data-node-id 永远等于 rootID）
-      const titleNode = el.querySelector('.protyle-title[data-node-id]')
-      const titleId = titleNode?.getAttribute('data-node-id')
-      if (titleId) return titleId
-
-      // C. 尝试从背景图节点的 data-node-id 获取
-      const bgNode = el.querySelector('.protyle-background[data-node-id]')
-      const bgId = bgNode?.getAttribute('data-node-id')
-      if (bgId) return bgId
-
-      // D. 尝试从 protyle-content 的 data-doc-id 或 data-node-id 获取
-      const contentNode = el.querySelector('.protyle-content[data-doc-id]') || el.querySelector('.protyle-content[data-node-id]')
-      const contentDocId = contentNode?.getAttribute('data-doc-id') || contentNode?.getAttribute('data-node-id')
-      if (contentDocId) return contentDocId
-
-      // E. 尝试在内部任意包含 data-doc-id 的节点获取
-      const anyDocIdNode = el.querySelector('[data-doc-id]')
-      const anyDocId = anyDocIdNode?.getAttribute('data-doc-id')
-      if (anyDocId) return anyDocId
-
-      return undefined
-    }
-
-    // 2. 按优先级在 DOM 中查找最可能的活动 Protyle 编辑器容器
-    const candidateSelectors = [
-      // 激活窗口中未隐藏的 protyle 编辑器
-      '.layout__wnd--active .protyle:not(.fn__none)',
-      // 激活 Tab 页签中的 protyle 编辑器
-      '.layout__wnd--active .layout-tab-container:not(.fn__none) .protyle',
-      // 当前获取焦点的 Tab 项对应的 protyle
-      '.item--focus + .layout-tab-container .protyle',
-      // 中心布局激活窗口中的 protyle
-      '#layouts .layout__wnd--active .protyle',
-      // 全局任何未隐藏的 protyle 编辑器 (常见于顶栏点击时)
-      '.protyle:not(.fn__none)',
-      // 全局任意 protyle 编辑器
-      '.protyle',
-    ]
-
-    for (const selector of candidateSelectors) {
-      const elements = document.querySelectorAll(selector)
-      for (let i = 0; i < elements.length; i++) {
-        const id = extractRootId(elements[i])
-        if (id) return id
-      }
-    }
-
-    // 3. 尝试从顶部面包屑按钮获取 (面包屑项通常包含 data-node-id)
-    const breadcrumbItem = document.querySelector('.protyle-breadcrumb__bar .protyle-breadcrumb__item[data-node-id]')
-    const breadcrumbId = breadcrumbItem?.getAttribute('data-node-id')
-    if (breadcrumbId) return breadcrumbId
-
-    // 4. 尝试全局任意带 data-doc-id 的元素
-    const globalDocIdNode = document.querySelector('[data-doc-id]')
-    const globalDocId = globalDocIdNode?.getAttribute('data-doc-id')
-    if (globalDocId) return globalDocId
-
-    return undefined
   }
 
   /**
@@ -352,7 +252,7 @@ export default class InstanceTransportPlugin extends Plugin {
             notebooks = await TransportService.fetchTargetNotebooks(instance.url, activeToken)
           } catch (testErr: any) {
             // 智能容错：若因残留旧 Token 导致 401，尝试清空 Token 重连
-            if (activeToken && testErr?.message?.includes('清空 API Token')) {
+            if (activeToken && isStaleTokenError(testErr)) {
               activeToken = ''
               notebooks = await TransportService.fetchTargetNotebooks(instance.url, '')
               this.config.apiToken = ''
@@ -416,30 +316,33 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   /**
-   * 处理单篇文档的一键传送
+   * 初始目标位置展示文案（笔记本 + 保存路径，用于传送进行中的提示）
    */
-  private async handleTransportDoc(docId: string) {
-    if (!this.checkConfigured()) {
-      return
-    }
+  private getInitialTargetLocation(): string {
+    const targetNotebook = this.config.targetNotebookName || '默认笔记本'
+    const targetPath = TransportService.normalizePath(this.config.targetPath)
+    return targetPath === '/' ? targetNotebook : `${targetNotebook}${targetPath}`
+  }
 
-    const docTitle = await this.getDocTitle(docId)
-    const initialInstanceName = this.getTargetName()
-    const initialTargetNotebook = this.config.targetNotebookName || '默认笔记本'
-    const initialTargetPath = TransportService.normalizePath(this.config.targetPath)
-    const initialTargetLocation = initialTargetPath === '/' ? initialTargetNotebook : `${initialTargetNotebook}${initialTargetPath}`
-    const notifyId = showMessage(`[传送门] 正在传送《${docTitle}》至${initialInstanceName} (${initialTargetLocation})...`, -1, 'info')
+  /**
+   * 传送编排公共流程：进度提示 → 执行（含自动重探测重试）→ 成功/失败提示 → 清理进度提示
+   */
+  private async runTransportFlow(options: {
+    progressText: string
+    successText: (finalHPath: string) => string
+    action: () => Promise<string>
+    errorLogLabel: string
+    errorMessageLabel: string
+  }): Promise<void> {
+    const { progressText, successText, action, errorLogLabel, errorMessageLabel } = options
+    const notifyId = showMessage(progressText, -1, 'info')
 
     try {
-      const finalHPath = await this.executeWithAutoRedetect(async () => {
-        return await TransportService.transportDoc(docId, docTitle, this.config)
-      })
-      const latestNotebook = this.config.targetNotebookName || '默认笔记本'
-      const fullLocation = `${latestNotebook}${finalHPath}`
-      showMessage(`✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${fullLocation}`, 6000, 'info')
+      const finalHPath = await this.executeWithAutoRedetect(action)
+      showMessage(successText(finalHPath), 6000, 'info')
     } catch (err: any) {
-      console.error('传送文档出错:', err)
-      showMessage(`✗ [传送门] 传送失败: ${err.message || err}`, 6000, 'error')
+      console.error(`${errorLogLabel}:`, err)
+      showMessage(`✗ [传送门] ${errorMessageLabel}: ${err.message || err}`, 6000, 'error')
     } finally {
       // 关闭正在传送中的 loading 提示
       const el = document.querySelector(`[data-id="${notifyId}"]`)
@@ -450,6 +353,26 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   /**
+   * 处理单篇文档的一键传送
+   */
+  private async handleTransportDoc(docId: string) {
+    if (!this.checkConfigured()) {
+      return
+    }
+
+    const docTitle = await this.getDocTitle(docId)
+    await this.runTransportFlow({
+      progressText: `[传送门] 正在传送《${docTitle}》至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
+      action: () => TransportService.transportDoc(docId, docTitle, this.config),
+      // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置
+      successText: finalHPath =>
+        `✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
+      errorLogLabel: '传送文档出错',
+      errorMessageLabel: '传送失败',
+    })
+  }
+
+  /**
    * 处理多篇文档的批量传送
    */
   private async handleTransportDocs(docIds: string[]) {
@@ -457,32 +380,14 @@ export default class InstanceTransportPlugin extends Plugin {
       return
     }
 
-    const initialInstanceName = this.getTargetName()
-    const initialTargetNotebook = this.config.targetNotebookName || '默认笔记本'
-    const initialTargetPath = TransportService.normalizePath(this.config.targetPath)
-    const initialTargetLocation = initialTargetPath === '/' ? initialTargetNotebook : `${initialTargetNotebook}${initialTargetPath}`
-    const notifyId = showMessage(
-      `[传送门] 正在批量传送 ${docIds.length} 篇文档至${initialInstanceName} (${initialTargetLocation})...`,
-      -1,
-      'info',
-    )
-
-    try {
-      const finalHPath = await this.executeWithAutoRedetect(async () => {
-        return await TransportService.transportDocs(docIds, this.config)
-      })
-      const latestNotebook = this.config.targetNotebookName || '默认笔记本'
-      const fullLocation = `${latestNotebook}${finalHPath}`
-      showMessage(`✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${fullLocation}`, 6000, 'info')
-    } catch (err: any) {
-      console.error('批量传送文档出错:', err)
-      showMessage(`✗ [传送门] 批量传送失败: ${err.message || err}`, 6000, 'error')
-    } finally {
-      const el = document.querySelector(`[data-id="${notifyId}"]`)
-      if (el) {
-        el.remove()
-      }
-    }
+    await this.runTransportFlow({
+      progressText: `[传送门] 正在批量传送 ${docIds.length} 篇文档至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
+      action: () => TransportService.transportDocs(docIds, this.config),
+      successText: finalHPath =>
+        `✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
+      errorLogLabel: '批量传送文档出错',
+      errorMessageLabel: '批量传送失败',
+    })
   }
 
   /**

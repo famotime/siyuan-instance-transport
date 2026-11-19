@@ -252,7 +252,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getPlugin } from '@/main'
-import { TransportService } from '@/services/transportService'
+import { isStaleTokenError, TransportService } from '@/services/transportService'
 import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 
 const props = defineProps<{
@@ -312,6 +312,20 @@ watch(
   { deep: true },
 )
 
+// 将拉取到的笔记本列表应用至表单：更新选项列表；若当前选中 ID 在列表中则同步最新名称，否则默认选中第一个
+const applyNotebookList = (list: TargetNotebook[]) => {
+  notebooks.value = list
+  if (list.length > 0) {
+    const matched = list.find(item => item.id === form.targetNotebookId)
+    if (matched) {
+      form.targetNotebookName = matched.name
+    } else {
+      form.targetNotebookId = list[0].id
+      form.targetNotebookName = list[0].name
+    }
+  }
+}
+
 // 测试连接并刷新笔记本列表
 const testAndFetchNotebooks = async () => {
   testing.value = true
@@ -320,39 +334,24 @@ const testAndFetchNotebooks = async () => {
 
   try {
     const list = await TransportService.fetchTargetNotebooks(form.targetUrl, form.apiToken)
-    notebooks.value = list
     if (list.length > 0) {
+      applyNotebookList(list)
       statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本`
       statusType.value = 'success'
-      // 若当前选择的 ID 在列表中，同步其最新名称；若不在，默认选中第一个
-      const matched = list.find(item => item.id === form.targetNotebookId)
-      if (matched) {
-        form.targetNotebookName = matched.name
-      } else {
-        form.targetNotebookId = list[0].id
-        form.targetNotebookName = list[0].name
-      }
     } else {
       statusMsg.value = '⚠️ 连接成功，但目标实例中没有打开的笔记本'
       statusType.value = 'error'
     }
   } catch (err: any) {
     // 智能容错：若目标实例未开启鉴权却因携带了旧 Token 导致 401，自动清除残留 Token 并自动重试一次
-    if (form.apiToken && err?.message?.includes('清空 API Token')) {
+    if (form.apiToken && isStaleTokenError(err)) {
       form.apiToken = ''
       try {
         const retryList = await TransportService.fetchTargetNotebooks(form.targetUrl, '')
-        notebooks.value = retryList
         if (retryList.length > 0) {
+          applyNotebookList(retryList)
           statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
           statusType.value = 'success'
-          const matched = retryList.find(item => item.id === form.targetNotebookId)
-          if (matched) {
-            form.targetNotebookName = matched.name
-          } else {
-            form.targetNotebookId = retryList[0].id
-            form.targetNotebookName = retryList[0].name
-          }
           return
         }
       } catch {

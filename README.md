@@ -113,6 +113,21 @@ Once transported, a success alert will appear, and the target instance will auto
 
 ---
 
+## 🛠️ Development
+
+```bash
+pnpm install       # Install dependencies (pnpm only)
+pnpm dev           # Watch build; set VITE_SIYUAN_WORKSPACE_PATH to deploy into a SiYuan workspace
+pnpm build         # Production build + package.zip verification
+pnpm typecheck     # TypeScript type check
+pnpm test          # Run the automated test suite (Vitest + happy-dom)
+pnpm test:watch    # Run tests in watch mode
+```
+
+The test suite lives in `tests/` and covers the transport layer, orchestration flow, instance discovery inputs, and the setting dialog. See [docs/project-structure.md](./docs/project-structure.md) for the full module map, and [docs/refactor-plan.md](./docs/refactor-plan.md) for the refactoring history.
+
+---
+
 ## 📄 License
 
 This project is licensed under the [MIT License](./LICENSE). Contributions and issues are welcome!

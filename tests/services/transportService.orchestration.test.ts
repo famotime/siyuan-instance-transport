@@ -1,0 +1,550 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// `siyuan` 包在测试环境不可用（纯类型包），mock 内核侧 fetchSyncPost
+vi.mock('siyuan', () => ({
+  fetchSyncPost: vi.fn(),
+}))
+
+import { fetchSyncPost } from 'siyuan'
+import { TransportService } from '@/services/transportService'
+import type { TargetInstanceConfig } from '@/types/transport'
+
+const mockedKernelPost = vi.mocked(fetchSyncPost)
+
+/** 内核 API 路径常量（与源码中的字符串保持一致） */
+const URLS = {
+  exportSY: '/api/export/exportSY',
+  exportSYs: '/api/export/exportSYs',
+  importSY: '/api/import/importSY',
+  forwardProxy: '/api/network/forwardProxy',
+  sql: '/api/query/sql',
+  getIDs: '/api/filetree/getIDsByHPath',
+  createDoc: '/api/filetree/createDocWithMd',
+  moveDocs: '/api/filetree/moveDocsByID',
+  getHPathByID: '/api/filetree/getHPathByID',
+  reloadTree: '/api/ui/reloadFiletree',
+  pushMsg: '/api/notification/pushMsg',
+}
+
+function makeConfig(overrides: Partial<TargetInstanceConfig> = {}): TargetInstanceConfig {
+  return {
+    targetName: '测试实例',
+    autoDetect: false,
+    targetUrl: 'http://127.0.0.1:6806',
+    apiToken: '',
+    targetNotebookId: 'nb1',
+    targetNotebookName: '笔记一',
+    targetPath: '/',
+    autoReloadTree: true,
+    remoteNotify: true,
+    ...overrides,
+  }
+}
+
+/** siyuan 内核 JSON 响应构造器 */
+function kernelOk(data: any, code = 0, msg = '') {
+  return { code, msg, data }
+}
+
+type ApiHandler = (url: string, body: any) => any
+
+/**
+ * 将全局 fetch 替换为按 URL/请求体分发的桩。
+ * handler 返回带 `ok` 字段的对象时原样透传（模拟原生 Response），
+ * 否则包装为 `{ ok: true, status: 200, json }` 的成功响应。
+ */
+function stubFetch(handler: ApiHandler) {
+  const fetchMock = vi.fn(async (input: any, init?: any) => {
+    const url = String(input)
+    let body: any = null
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body)
+      } catch {
+        body = init.body
+      }
+    }
+    const result = handler(url, body, init)
+    if (result && typeof result === 'object' && 'ok' in result) {
+      return result
+    }
+    return { ok: true, status: 200, json: async () => result }
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+/** 原生 Response 形式的原始响应（含 ok/status/json） */
+function rawJson(body: any, ok = true, status = 200, statusText = '') {
+  return { ok, status, statusText, json: async () => body }
+}
+
+function zipResponse() {
+  return { ok: true, status: 200, blob: async () => new Blob(['fake-zip-bytes']) }
+}
+
+/** 拼装一条目标端 SQL 行 */
+function docRow(id: string, hpath: string, content: string) {
+  return { id, hpath, content }
+}
+
+beforeEach(() => {
+  mockedKernelPost.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('TransportService.postToTarget（传输层）', () => {
+  it('直连 fetch：JSON 成功响应', async () => {
+    const fetchMock = stubFetch(() => kernelOk({ notebooks: [] }))
+    const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/notebook/lsNotebooks', {})
+
+    expect(res.ok).toBe(true)
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual(kernelOk({ notebooks: [] }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toBe('http://127.0.0.1:6806/api/notebook/lsNotebooks')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({})
+  })
+
+  it('非 JSON 响应体时 data 归一化为 null', async () => {
+    // 模拟 json() 解析失败（对应真实 fetch 解析非 JSON body 的行为）
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token in JSON')
+      },
+    })))
+    const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
+
+    expect(res.ok).toBe(true)
+    expect(res.status).toBe(200)
+    expect(res.data).toBeNull()
+  })
+
+  it('HTTP 非 2xx：ok=false 且透传状态码', async () => {
+    stubFetch(() => rawJson(kernelOk(null, -1, 'err'), false, 500))
+    const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
+
+    expect(res.ok).toBe(false)
+    expect(res.status).toBe(500)
+  })
+
+  it('携带 Token 时写入 Authorization 头', async () => {
+    const fetchMock = stubFetch(() => kernelOk(null))
+    await TransportService.postToTarget('http://127.0.0.1:6806/', '/api/notebook/lsNotebooks', {}, { Authorization: 'Token tk' })
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.headers.Authorization).toBe('Token tk')
+    // cleanBaseUrl 去掉末尾斜杠
+    expect(String(fetchMock.mock.calls[0][0])).toBe('http://127.0.0.1:6806/api/notebook/lsNotebooks')
+  })
+
+  it('直连 fetch 抛错时自动降级思源内核代理', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk({ status: 200, body: JSON.stringify(kernelOk('3.1.0')) }))
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('fetch failed: network blocked')
+    }))
+
+    const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
+
+    expect(res.ok).toBe(true)
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual(kernelOk('3.1.0'))
+    expect(mockedKernelPost).toHaveBeenCalledWith(
+      URLS.forwardProxy,
+      expect.objectContaining({ url: 'http://127.0.0.1:6806/api/system/version', method: 'POST' }),
+    )
+  })
+
+  it('内核代理返回对象 body 时不再二次 JSON.parse', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk({ status: 200, body: kernelOk({ v: 1 }) }))
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('fetch failed')
+    }))
+
+    const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
+    expect(res.data).toEqual(kernelOk({ v: 1 }))
+  })
+
+  it('内核代理失败（code!==0）时返回 ok=false', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk(null, -1, 'proxy error'))
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('fetch failed')
+    }))
+
+    const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
+    expect(res).toEqual({ ok: false, status: 0, data: null })
+  })
+})
+
+describe('TransportService.fetchTargetNotebooks', () => {
+  it('成功拉取并过滤已关闭笔记本', async () => {
+    stubFetch(() => kernelOk({
+      notebooks: [
+        { id: 'a', name: '打开的', icon: 'icon', closed: false },
+        { id: 'b', name: '关闭的', closed: true },
+      ],
+    }))
+
+    const list = await TransportService.fetchTargetNotebooks('http://127.0.0.1:6806')
+    expect(list).toHaveLength(1)
+    expect(list[0]).toEqual({ id: 'a', name: '打开的', icon: 'icon', closed: false })
+  })
+
+  it('空地址直接抛错', async () => {
+    await expect(TransportService.fetchTargetNotebooks('')).rejects.toThrow('目标实例服务地址不能为空')
+  })
+
+  it('HTTP 401 且本机无 Token 重试可访问时，提示清空 Token', async () => {
+    stubFetch((url, _body, init) => {
+      if (init?.headers?.Authorization) {
+        return rawJson(kernelOk(null, -1, 'auth failed'), false, 401)
+      }
+      return kernelOk({ notebooks: [] })
+    })
+
+    await expect(
+      TransportService.fetchTargetNotebooks('http://127.0.0.1:6806', 'tk'),
+    ).rejects.toThrow('请清空 API Token')
+  })
+
+  it('HTTP 401 重试仍失败时，抛标准鉴权失败错误', async () => {
+    stubFetch(() => rawJson(kernelOk(null, -1, 'auth failed'), false, 401))
+
+    await expect(
+      TransportService.fetchTargetNotebooks('http://127.0.0.1:6806', 'tk'),
+    ).rejects.toThrow('API Token 鉴权失败')
+  })
+
+  it('思源业务 code!==0 时透传其 msg', async () => {
+    stubFetch(() => kernelOk(null, -1, 'notebook busy'))
+    await expect(TransportService.fetchTargetNotebooks('http://127.0.0.1:6806')).rejects.toThrow('notebook busy')
+  })
+})
+
+describe('TransportService.transportDoc（单篇编排）', () => {
+  /** 单篇 happy path 的公共桩装配：根路径、无同名旧文档、导入产生 new1 */
+  function stubHappyPath() {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    return stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        // 轮询查询携带 hpath 字段；存量同名查询仅查 id
+        if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+  }
+
+  it('happy path：返回导入文档 hpath 并联动刷新/通知', async () => {
+    const fetchMock = stubHappyPath()
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig())
+
+    expect(hpath).toBe('/T1')
+    expect(mockedKernelPost).toHaveBeenCalledWith(URLS.exportSY, { id: 'doc1' })
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(calledUrls.some(u => u.includes(URLS.importSY))).toBe(true)
+    expect(calledUrls.some(u => u.includes(URLS.reloadTree))).toBe(true)
+    expect(calledUrls.some(u => u.includes(URLS.pushMsg))).toBe(true)
+  })
+
+  it('autoReloadTree/remoteNotify 关闭时不发起联动请求', async () => {
+    stubHappyPath()
+    const fetchMock = vi.mocked(globalThis.fetch)
+    await TransportService.transportDoc('doc1', 'T1', makeConfig({ autoReloadTree: false, remoteNotify: false }))
+
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(calledUrls.some(u => u.includes(URLS.reloadTree))).toBe(false)
+    expect(calledUrls.some(u => u.includes(URLS.pushMsg))).toBe(false)
+  })
+
+  it('未配置目标地址时抛引导错误且不发起任何请求', async () => {
+    const fetchMock = stubFetch(() => kernelOk(null))
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig({ targetUrl: '' })),
+    ).rejects.toThrow('未配置目标实例地址')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('未配置目标笔记本时抛引导错误', async () => {
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig({ targetNotebookId: '' })),
+    ).rejects.toThrow('未配置目标笔记本')
+  })
+
+  it('导出失败（code!==0）时透传内核 msg', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk(null, -1, 'export boom'))
+    stubFetch(() => kernelOk([]))
+
+    await expect(TransportService.transportDoc('doc1', 'T1', makeConfig())).rejects.toThrow('导出文档失败: export boom')
+  })
+
+  it('导出包下载失败时抛 HTTP 状态错误', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' }))
+    stubFetch(() => rawJson({}, false, 404, 'Not Found'))
+
+    await expect(TransportService.transportDoc('doc1', 'T1', makeConfig())).rejects.toThrow(/下载导出包失败.*404/)
+  })
+
+  it('导入上传 HTTP 失败时抛上传错误', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' }))
+    stubFetch((url) => {
+      if (url.includes('/tmp/export')) return zipResponse()
+      if (url.includes(URLS.importSY)) return rawJson({}, false, 500)
+      if (url.includes(URLS.sql)) return kernelOk([])
+      return kernelOk(null)
+    })
+
+    await expect(TransportService.transportDoc('doc1', 'T1', makeConfig())).rejects.toThrow('上传目标库失败: HTTP 500')
+  })
+
+  it('导入业务失败（code!==0）时透传目标端 msg', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' }))
+    stubFetch((url) => {
+      if (url.includes('/tmp/export')) return zipResponse()
+      if (url.includes(URLS.importSY)) return kernelOk(null, -1, 'bad import')
+      if (url.includes(URLS.sql)) return kernelOk([])
+      return kernelOk(null)
+    })
+
+    await expect(TransportService.transportDoc('doc1', 'T1', makeConfig())).rejects.toThrow('目标库导入失败: bad import')
+  })
+
+  it('非根目标路径：自动创建层级文档并将导入文档移动到该节点下', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) {
+        // /A 已存在，/A/B 不存在
+        return body?.path === '/A' ? kernelOk(['idA']) : kernelOk([])
+      }
+      if (url.includes(URLS.createDoc)) return kernelOk('idB')
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.getHPathByID)) return kernelOk('/A/B/T1')
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A/B' }))
+
+    expect(hpath).toBe('/A/B/T1')
+    const createCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))
+    expect(createCalls).toHaveLength(1)
+    expect(createCalls[0][1].body && JSON.parse(createCalls[0][1].body)).toEqual({
+      notebook: 'nb1',
+      path: '/A/B',
+      markdown: '',
+    })
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(moveCalls).toHaveLength(1)
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: 'idB' })
+  })
+
+  it('目标路径已存在时不再重复创建，且移动到已有节点', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk(['idA'])
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.getHPathByID)) return kernelOk('/A/T1')
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A' }))
+
+    expect(hpath).toBe('/A/T1')
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))).toHaveLength(0)
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: 'idA' })
+  })
+})
+
+describe('TransportService.transportDocs（批量编排）', () => {
+  it('空数组直接返回根路径，不发起导出', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk(null))
+    const result = await TransportService.transportDocs([], makeConfig())
+    expect(result).toBe('/')
+    expect(mockedKernelPost).not.toHaveBeenCalledWith(URLS.exportSYs, expect.anything())
+  })
+
+  it('单篇入参走单篇复用分支（exportSY 而非 exportSYs）', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.sql) {
+        return kernelOk([{ content: 'T1' }])
+      }
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const result = await TransportService.transportDocs(['doc1'], makeConfig())
+
+    expect(result).toBe('/T1')
+    expect(mockedKernelPost).toHaveBeenCalledWith(URLS.exportSY, { id: 'doc1' })
+    expect(mockedKernelPost).not.toHaveBeenCalledWith(URLS.exportSYs, expect.anything())
+  })
+
+  it('多篇根路径：批量导出上传，不执行移动', async () => {
+    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+      if (url === URLS.sql) {
+        // 源端标题查询按文档 ID 检索
+        return kernelOk([{ content: data?.stmt?.includes("'d1'") ? 'T1' : 'T2' }])
+      }
+      if (url === URLS.exportSYs) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('hpath')) {
+          return kernelOk(stmt.includes("'T1'")
+            ? [docRow('n1', '/T1', 'T1')]
+            : [docRow('n2', '/T2', 'T2')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const result = await TransportService.transportDocs(['d1', 'd2'], makeConfig())
+
+    expect(result).toBe('/')
+    expect(mockedKernelPost).toHaveBeenCalledWith(URLS.exportSYs, { ids: ['d1', 'd2'] })
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(calledUrls.filter(u => u.includes(URLS.importSY))).toHaveLength(1)
+    expect(calledUrls.some(u => u.includes(URLS.moveDocs))).toBe(false)
+    expect(calledUrls.some(u => u.includes(URLS.reloadTree))).toBe(true)
+  })
+
+  it('多篇非根路径：解析各标题新节点并批量移动', async () => {
+    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+      if (url === URLS.sql) {
+        return kernelOk([{ content: data?.stmt?.includes("'d1'") ? 'T1' : 'T2' }])
+      }
+      if (url === URLS.exportSYs) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk(['idA'])
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('hpath')) {
+          return kernelOk(stmt.includes("'T1'")
+            ? [docRow('n1', '/T1', 'T1')]
+            : [docRow('n2', '/T2', 'T2')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const result = await TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }))
+
+    expect(result).toBe('/A')
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(moveCalls).toHaveLength(1)
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n1', 'n2'], toID: 'idA' })
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))).toHaveLength(0)
+  })
+
+  it('批量时单个标题解析失败不阻断其余文档移动', async () => {
+    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+      if (url === URLS.sql) {
+        return kernelOk([{ content: data?.stmt?.includes("'d1'") ? 'T1' : 'T2' }])
+      }
+      if (url === URLS.exportSYs) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk(['idA'])
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('hpath')) {
+          // T1 的轮询查询始终返回空（模拟解析失败超时由调用方捕获），T2 正常
+          if (stmt.includes("'T1'")) return kernelOk([])
+          return kernelOk([docRow('n2', '/T2', 'T2')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const result = await TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }))
+
+    expect(result).toBe('/A')
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n2'], toID: 'idA' })
+  })
+})
