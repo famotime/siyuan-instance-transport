@@ -959,3 +959,62 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
     expect(warning).toContain('《T1》')
   })
 })
+
+describe('TransportService 目标路径创建竞态（TOCTOU 兜底）', () => {
+  it('createDocWithMd 报已存在时重查命中视为并发方已创建，编排继续', async () => {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    let pathBCheckCalls = 0
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) {
+        // /A 已存在；/A/B 首次检查不存在，创建竞态重查与最终查询均命中
+        if (body?.path === '/A') return kernelOk(['idA'])
+        pathBCheckCalls += 1
+        return pathBCheckCalls === 1 ? kernelOk([]) : kernelOk(['idB'])
+      }
+      if (url.includes(URLS.createDoc)) {
+        // 模拟另一并发传送先一步创建了 /A/B：内核对已存在路径报错
+        return kernelOk(null, -1, 'document already exists')
+      }
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('ORDER BY updated')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.getHPathByID)) return kernelOk('/A/B/T1')
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A/B' }))
+
+    expect(hpath).toBe('/A/B/T1')
+    // 创建失败被竞态重查兜底，仅发起一次创建请求且未抛错
+    const createCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))
+    expect(createCalls).toHaveLength(1)
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: 'idB' })
+  })
+
+  it('createDocWithMd 失败且重查仍未命中时按失败抛出', async () => {
+    mockedKernelPost.mockImplementation(async () => kernelOk(null, -1, 'kernel error'))
+    stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk([])
+      if (url.includes(URLS.createDoc)) return kernelOk(null, -1, 'disk full')
+      if (url.includes(URLS.sql)) return kernelOk([])
+      return kernelOk(null)
+    })
+
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A' })),
+    ).rejects.toThrow('在目标实例创建层次化文档 [/A] 失败: disk full')
+  })
+})

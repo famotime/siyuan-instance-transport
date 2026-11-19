@@ -341,6 +341,38 @@ export function normalizePath(pathStr?: string): string {
 }
 
 /**
+ * 查询目标实例中指定 hpath 的文档节点 ID 集合
+ * 节点不存在或接口不可用时返回 null（与"空数组=接口正常但不存在"区分开）
+ */
+async function queryTargetIdsByHPath(
+  baseUrl: string,
+  token: string | undefined,
+  notebookId: string,
+  path: string,
+): Promise<string[] | null> {
+  try {
+    const res = await postToTarget(
+      baseUrl,
+      '/api/filetree/getIDsByHPath',
+      {
+        notebook: notebookId,
+        path,
+      },
+      createHeaders(token),
+    )
+    if (res.ok) {
+      const json = res.data
+      if (json && json.code === 0 && Array.isArray(json.data) && json.data.length > 0) {
+        return json.data as string[]
+      }
+    }
+  } catch {
+    // 接口异常按不存在处理，由后续创建/兜底逻辑收敛
+  }
+  return null
+}
+
+/**
  * 检查并在目标实例中自动按层级创建不存在的文档节点
  * 返回目标路径节点在目标实例中的 ID（若为根目录则返回 notebookId）
  */
@@ -362,23 +394,8 @@ export async function ensureTargetPathExists(
     currentPath += '/' + part
 
     // 1. 检查目标路径在目标实例中是否存在
-    const checkRes = await postToTarget(
-      baseUrl,
-      '/api/filetree/getIDsByHPath',
-      {
-        notebook: notebookId,
-        path: currentPath,
-      },
-      createHeaders(token),
-    )
-
-    let exists = false
-    if (checkRes.ok) {
-      const checkJson = checkRes.data
-      if (checkJson && checkJson.code === 0 && Array.isArray(checkJson.data) && checkJson.data.length > 0) {
-        exists = true
-      }
-    }
+    const existingIds = await queryTargetIdsByHPath(baseUrl, token, notebookId, currentPath)
+    const exists = existingIds !== null
 
     // 2. 若不存在，在目标实例中创建该层级 Markdown 文档节点
     if (!exists) {
@@ -393,22 +410,28 @@ export async function ensureTargetPathExists(
         createHeaders(token),
       )
 
-      if (createRes.ok) {
-        const createJson = createRes.data
-        if (!createJson || createJson.code !== 0) {
-          throw new Error(`在目标实例创建层次化文档 [${currentPath}] 失败: ${createJson?.msg || '未知错误'}`)
+      const createdOk = createRes.ok && createRes.data?.code === 0 && !!createRes.data?.data
+      if (createdOk && currentPath === normalized) {
+        // 稍作缓冲，确保目标实例内核完成新建文档的底层事务
+        await new Promise(resolve => setTimeout(resolve, 100))
+        return {
+          hpath: normalized,
+          targetID: createRes.data.data,
+          importToPath: '/',
         }
-        if (currentPath === normalized && createJson.data) {
-          // 稍作缓冲，确保目标实例内核完成新建文档的底层事务
-          await new Promise(resolve => setTimeout(resolve, 100))
-          return {
-            hpath: normalized,
-            targetID: createJson.data,
-            importToPath: '/',
-          }
+      }
+
+      if (!createdOk) {
+        // 并发创建竞态（TOCTOU）兜底：内核 createDocWithMd 对已存在路径直接报错
+        // （检查与创建非原子，另一传送流程可能已抢建该层级）。创建失败时重查一次，
+        // 命中则视为已被并发方创建，继续后续层级；仍未命中才按失败抛出
+        const recheckedIds = await queryTargetIdsByHPath(baseUrl, token, notebookId, currentPath)
+        if (recheckedIds === null) {
+          const reason = createRes.ok
+            ? `${createRes.data?.msg || '未知错误'}`
+            : `HTTP ${createRes.status}`
+          throw new Error(`在目标实例创建层次化文档 [${currentPath}] 失败: ${reason}`)
         }
-      } else {
-        throw new Error(`在目标实例创建层次化文档 [${currentPath}] 失败: HTTP ${createRes.status}`)
       }
     }
   }
@@ -417,24 +440,12 @@ export async function ensureTargetPathExists(
   const importToPath = '/'
 
   // 3. 目标路径节点已确保存在，优先使用 getIDsByHPath 获取目标节点 ID
-  const getIDsRes = await postToTarget(
-    baseUrl,
-    '/api/filetree/getIDsByHPath',
-    {
-      notebook: notebookId,
-      path: normalized,
-    },
-    createHeaders(token),
-  )
-
-  if (getIDsRes.ok) {
-    const getIDsJson = getIDsRes.data
-    if (getIDsJson && getIDsJson.code === 0 && Array.isArray(getIDsJson.data) && getIDsJson.data.length > 0) {
-      return {
-        hpath: normalized,
-        targetID: getIDsJson.data[0],
-        importToPath,
-      }
+  const finalIds = await queryTargetIdsByHPath(baseUrl, token, notebookId, normalized)
+  if (finalIds) {
+    return {
+      hpath: normalized,
+      targetID: finalIds[0],
+      importToPath,
     }
   }
 
