@@ -353,12 +353,3 @@ export async function autoDiscoverInstances(
 
   return discoveredList
 }
-
-/**
- * 梯级自动探测局域网或本机的另一个思源实例（兼容旧接口）
- * @param signal 中止信号
- */
-export async function autoDiscoverInstance(signal?: AbortSignal): Promise<DiscoveredInstance | null> {
-  const list = await autoDiscoverInstances(signal)
-  return list.length > 0 ? list[0] : null
-}

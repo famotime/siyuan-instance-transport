@@ -90,10 +90,6 @@ export default defineConfig(({
               return JSON.stringify(json, null, 2)
             },
           },
-          {
-            src: "./src/i18n/**",
-            dest: "./i18n/",
-          },
         ],
       }),
     ],
@@ -138,7 +134,6 @@ export default defineConfig(({
                   name: "watch-external",
                   async buildStart() {
                     const files = await fg([
-                      "src/i18n/*.json",
                       "./README*.md",
                       "./plugin.json",
                     ])

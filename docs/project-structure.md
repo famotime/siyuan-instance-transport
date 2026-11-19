@@ -29,14 +29,13 @@ siyuan-instance-transport/
 | `src/components/setting/DiscoveryStatusBar.vue` | 153 | 探测状态展示子组件：状态文案（探测中/当前目标/已选定/已发现数量）+ 重新探测按钮（props 下行，`refresh` 事件上行） | default 组件 |
 | `src/components/setting/InstanceList.vue` | 145 | 多实例候选选择子组件：实例列表（本机/局域网/版本/需 Token 徽标）+ 选中态（纯展示，`select` 事件上行） | default 组件 |
 | `src/services/targetClient.ts` | 178 | **目标实例 HTTP 传输层**：直连 fetch 优先、Mixed Content（HTTPS→HTTP）自动走思源内核 forwardProxy、CORS 失败无缝降级代理、鉴权头构造、外部 signal 中止监听用后移除 | `postToTarget`、`cleanBaseUrl`、`createHeaders`、`isMixedContent`、`STALE_TOKEN_HINT`、`isStaleTokenError` |
-| `src/services/discovery.ts` | 364 | **实例自动探测**：梯级 1 本机端口（系统 port.json 动态端口 + 固定端口 + 历史端口）、梯级 2 局域网网段分批扫描，严格排除自身并按 Host:Port 去重 | `autoDiscoverInstances`、`autoDiscoverInstance`、`checkIsSiyuanInstance`、`isCurrentInstance`、`getLocalSiyuanPortsFromSystem` |
-| `src/services/transportService.ts` | 1104 | **传送编排（阶段状态机）**：目标路径确保存在（`ensureTargetPathExists`，createDocWithMd 失败重查 TOCTOU 兜底）、.sy.zip 导出→超时下载→上传（Mixed Content 代理 + CORS 降级 + 结果未知不重发）→轮询定位→`moveDocsByID` 精确移动→目标端联动；以"已导入"为分水岭的模块级导入尝试记录（`resetImportAttempts`）支撑重试幂等；批量部分失败如实报告与 `onProgress` 进度回调（`TransportOptions`）；笔记本拉取（`fetchTargetNotebooks`，status 0 映射连接性文案）；并导出 `TransportService` 兼容门面类 | `transportDoc`、`transportDocs`、`ensureTargetPathExists`、`moveDocsByID`、`fetchTargetNotebooks`、`normalizePath`、`TransportOptions`、`resetImportAttempts`、`TransportService`（兼容门面） |
+| `src/services/discovery.ts` | 355 | **实例自动探测**：梯级 1 本机端口（系统 port.json 动态端口 + 固定端口 + 历史端口）、梯级 2 局域网网段分批扫描，严格排除自身并按 Host:Port 去重 | `autoDiscoverInstances`、`checkIsSiyuanInstance`、`isCurrentInstance`、`getLocalSiyuanPortsFromSystem` |
+| `src/services/transportService.ts` | 1101 | **传送编排（阶段状态机）**：目标路径确保存在（`ensureTargetPathExists`，createDocWithMd 失败重查 TOCTOU 兜底）、.sy.zip 导出→超时下载→上传（Mixed Content 代理 + CORS 降级 + 结果未知不重发）→轮询定位→`moveDocsByID` 精确移动→目标端联动；以"已导入"为分水岭的模块级导入尝试记录（`resetImportAttempts`）支撑重试幂等；批量部分失败如实报告与 `onProgress` 进度回调（`TransportOptions`）；笔记本拉取（`fetchTargetNotebooks`，status 0 映射连接性文案）；并导出 `TransportService` 兼容门面类 | `transportDoc`、`transportDocs`、`ensureTargetPathExists`、`moveDocsByID`、`fetchTargetNotebooks`、`normalizePath`、`TransportOptions`、`resetImportAttempts`、`TransportService`（兼容门面） |
 | `src/utils/activeDoc.ts` | 139 | 活动文档 ID 解析：命令上下文优先，其次按候选选择器优先级扫描 DOM（protyle 对象绑定 / 标题节点 / 背景图 / content / data-doc-id / 面包屑兜底） | `resolveActiveDocId`、`resolveActiveDocIdFromDom`、`extractRootIdFromElement` |
 | `src/utils/sql.ts` | 10 | SQL 字面量转义（`'` → `''`）：目标端 `/api/query/sql` 不支持参数化查询，所有拼接值必须经过转义 | `escapeSqlLiteral` |
 | `src/types/transport.ts` | 71 | 领域类型：`TargetInstanceConfig`（含跨设备同步仲裁用的 `revision`）、`TargetNotebook`、`TargetPathInfo`、`DiscoveredInstance`、`DEFAULT_CONFIG` | 类型与默认配置 |
-| `src/i18n/*.json` | — | 插件文案资源（en_US / zh_CN，随构建复制到 dist；当前代码未使用 `this.i18n`，UI 文案为硬编码中文，i18n 接入与否曾评审决策维持现状） | — |
 
-> 模板遗留清理（2026-11-20）：已删除零引用的 `src/components/SiyuanTheme/`（6 个模板组件）、`src/types/api.d.ts`/`src/types/index.d.ts`（模板全局类型声明）与空的 `src/index.scss`；依赖与配置同步去重（见各配置文件）。
+> 模板遗留清理（2026-11-20）：已删除零引用的 `src/components/SiyuanTheme/`（6 个模板组件）、`src/types/api.d.ts`/`src/types/index.d.ts`（模板全局类型声明）、空的 `src/index.scss`、`src/i18n/`（模板残留文案资源，UI 文案为硬编码中文且从未使用 `this.i18n`，vite 拷贝/watch 引用同步移除）、零调用的兼容旧接口 `autoDiscoverInstance`（单数）与未引用的 `icon.png`/`icon.svg`（集市与构建只用 icon.webp）；依赖与配置同步去重（见各配置文件）。
 
 ### 2.1 分层依赖关系
 

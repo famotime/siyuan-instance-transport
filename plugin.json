@@ -33,13 +33,6 @@
   },
   "icon": "icon.webp",
   "preview": "preview.png",
-  "funding": {
-    "openCollective": "",
-    "patreon": "",
-    "github": "",
-    "custom": [],
-    "links": []
-  },
   "keywords": [
     "transport",
     "sync",

@@ -11,7 +11,6 @@ import type {
 } from '@/types/transport'
 import { fetchSyncPost } from 'siyuan'
 import {
-  autoDiscoverInstance,
   autoDiscoverInstances,
   checkIsSiyuanInstance,
   getLocalSiyuanPortsFromSystem,
@@ -27,7 +26,6 @@ import {
 import { escapeSqlLiteral } from '@/utils/sql'
 
 export {
-  autoDiscoverInstance,
   autoDiscoverInstances,
   checkIsSiyuanInstance,
   getLocalSiyuanPortsFromSystem,
@@ -1100,5 +1098,4 @@ export class TransportService {
   public static readonly getLocalSiyuanPortsFromSystem = getLocalSiyuanPortsFromSystem
   public static readonly isCurrentInstance = isCurrentInstance
   public static readonly autoDiscoverInstances = autoDiscoverInstances
-  public static readonly autoDiscoverInstance = autoDiscoverInstance
 }
