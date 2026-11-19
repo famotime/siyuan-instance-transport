@@ -1,12 +1,28 @@
-import type { ICommandContext, TPluginDataChangeReason } from 'siyuan'
-import { confirm, fetchSyncPost, getFrontend, hideMessage, Plugin, showMessage } from 'siyuan'
+import type {
+  ICommandContext,
+  TPluginDataChangeReason,
+} from 'siyuan'
+import type {
+  TargetInstanceConfig,
+  TargetNotebook,
+} from '@/types/transport'
+import {
+  confirm,
+  fetchSyncPost,
+  getFrontend,
+  hideMessage,
+  Plugin,
+  showMessage,
+} from 'siyuan'
 import PluginInfoString from '@/../plugin.json'
 import { openSettingDialog } from '@/main'
-import { isStaleTokenError, TransportService } from '@/services/transportService'
-import { DEFAULT_CONFIG, type TargetInstanceConfig, type TargetNotebook } from '@/types/transport'
+import {
+  isStaleTokenError,
+  TransportService,
+} from '@/services/transportService'
+import { DEFAULT_CONFIG } from '@/types/transport'
 import { resolveActiveDocIdDetailed } from '@/utils/activeDoc'
 import { escapeSqlLiteral } from '@/utils/sql'
-import '@/index.scss'
 
 // 注册插件专属 SVG 图标（支持自适应主题）
 const TRANSPORT_ICON_SVG = `<symbol id="iconInstanceTransport" viewBox="0 0 170.1 170.1">
@@ -164,7 +180,10 @@ export default class InstanceTransportPlugin extends Plugin {
     try {
       const data = await this.loadData(STORAGE_NAME)
       if (data && typeof data === 'object') {
-        const diskConfig = { ...DEFAULT_CONFIG, ...data } as TargetInstanceConfig
+        const diskConfig = {
+          ...DEFAULT_CONFIG,
+          ...data,
+        } as TargetInstanceConfig
         const diskRevision = typeof diskConfig.revision === 'number' ? diskConfig.revision : 0
         if (diskRevision === 0 || diskRevision >= memoryRevision) {
           this.config = diskConfig
@@ -186,7 +205,10 @@ export default class InstanceTransportPlugin extends Plugin {
    * 避免内存与磁盘分叉后编排层读到未持久化的状态。
    */
   public async savePluginConfig(newConfig: TargetInstanceConfig, silent = false) {
-    const nextConfig: TargetInstanceConfig = { ...newConfig, revision: Date.now() }
+    const nextConfig: TargetInstanceConfig = {
+      ...newConfig,
+      revision: Date.now(),
+    }
     await this.saveData(STORAGE_NAME, nextConfig)
     this.config = nextConfig
     if (this.onConfigUpdated) {
@@ -309,9 +331,9 @@ export default class InstanceTransportPlugin extends Plugin {
               targetUrl: instance.url,
               apiToken: activeToken,
             }
-            const notebookSwitched = !notebooks.some(nb => nb.id === this.config.targetNotebookId)
+            const notebookSwitched = !notebooks.some((nb) => nb.id === this.config.targetNotebookId)
             if (!notebookSwitched) {
-              const matchedNotebook = notebooks.find(nb => nb.id === this.config.targetNotebookId)
+              const matchedNotebook = notebooks.find((nb) => nb.id === this.config.targetNotebookId)
               if (matchedNotebook) {
                 nextConfig.targetNotebookName = matchedNotebook.name
               }
@@ -394,7 +416,13 @@ export default class InstanceTransportPlugin extends Plugin {
     errorLogLabel: string
     errorMessageLabel: string
   }): Promise<void> {
-    const { progressText, successText, action, errorLogLabel, errorMessageLabel } = options
+    const {
+      progressText,
+      successText,
+      action,
+      errorLogLabel,
+      errorMessageLabel,
+    } = options
     const progressMessageId = `transport-progress-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const showProgress = (text: string) => {
       // 相同 messageId 的 showMessage 会原地复用更新同一消息元素
@@ -432,7 +460,7 @@ export default class InstanceTransportPlugin extends Plugin {
       progressText: `[传送门] 正在传送《${docTitle}》至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
       action: () => TransportService.transportDoc(docId, docTitle, this.config),
       // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置
-      successText: finalHPath =>
+      successText: (finalHPath) =>
         `✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
       errorLogLabel: '传送文档出错',
       errorMessageLabel: '传送失败',
@@ -449,8 +477,8 @@ export default class InstanceTransportPlugin extends Plugin {
 
     await this.runTransportFlow({
       progressText: `[传送门] 正在批量传送 ${docIds.length} 篇文档至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
-      action: onProgress => TransportService.transportDocs(docIds, this.config, { onProgress }),
-      successText: finalHPath =>
+      action: (onProgress) => TransportService.transportDocs(docIds, this.config, { onProgress }),
+      successText: (finalHPath) =>
         `✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
       errorLogLabel: '批量传送文档出错',
       errorMessageLabel: '批量传送失败',
