@@ -1,6 +1,6 @@
 # 项目结构
 
-> 最后更新：2026-11-20（隐式状态机修复轮 SM-01~SM-16 完成后刷新）
+> 最后更新：2026-11-20（状态机修复轮 SM-01~SM-18 完成、kernel.ts 移除后刷新）
 >
 > 本文档描述「传送门（siyuan-instance-transport）」插件的模块结构与职责映射。
 > 重构过程与决策记录见 [refactor-plan.md](./refactor-plan.md)，状态机分析与修复跟踪见 [state-machine-analysis.md](./state-machine-analysis.md)。
@@ -9,7 +9,7 @@
 
 ```
 siyuan-instance-transport/
-├── src/                      # 插件源码（构建入口：index.js / kernel.js）
+├── src/                      # 插件源码（构建入口：index.js）
 ├── tests/                    # Vitest 自动化测试（happy-dom 环境）
 ├── docs/                     # 本文档与重构计划
 ├── scripts/                  # 发版辅助脚本（verify-package / extract-changelog）
@@ -34,7 +34,6 @@ siyuan-instance-transport/
 | `src/types/transport.ts` | 72 | 领域类型：`TargetInstanceConfig`（含跨设备同步仲裁用的 `revision`）、`TargetNotebook`、`TargetPathInfo`、`DiscoveredInstance`、`DEFAULT_CONFIG` | 类型与默认配置 |
 | `src/types/api.d.ts`、`src/types/index.d.ts` | — | 思源内核 API 全局类型声明（模板自带） | 全局类型 |
 | `src/i18n/*.json` | — | 插件文案资源（en_US / zh_CN，随构建复制到 dist） | — |
-| `src/kernel.ts` | 221 | 内核插件示例代码（模板自带，构建产物 kernel.js；与传送门前端功能无关，`plugin.json#kernels: ["all"]` 声明） | — |
 | `src/index.scss` | — | 全局样式（随构建产出 index.css） | — |
 
 ### 2.1 分层依赖关系
@@ -66,14 +65,14 @@ index.ts（编排入口）
 | --- | --- | --- |
 | `tests/mocks/siyuan.ts` | — | `siyuan` 宿主模块桩（纯类型包，vitest 无法解析其入口；各测试用 `vi.mock('siyuan')` 覆盖具体行为） |
 | `tests/services/transportService.pure.test.ts` | 11 | `normalizePath` / `cleanBaseUrl` / `isMixedContent` 纯函数基线 |
-| `tests/services/transportService.orchestration.test.ts` | 41 | 传输层 `postToTarget`（JSON/非 JSON/HTTP 错误/代理降级/signal 监听清理）、`fetchTargetNotebooks`（401 容错分支/status 0 连接文案）、`transportDoc` / `transportDocs` 完整编排（导出→导入→轮询→移动→联动，含失败路径与非根路径创建）、SQL 参数转义、**幂等恢复**（poll 超时重试复用已导入/上传结果未知甄别/明确拒绝全新重试/批量全部定位失败重试/部分失败进度报告）、目标路径创建 TOCTOU 兜底 |
+| `tests/services/transportService.orchestration.test.ts` | 43 | 传输层 `postToTarget`（JSON/非 JSON/HTTP 错误/代理降级/signal 监听清理）、`fetchTargetNotebooks`（401 容错分支/status 0 连接文案）、`transportDoc` / `transportDocs` 完整编排（导出→导入→轮询→移动→联动，含失败路径与非根路径创建）、SQL 参数转义、**幂等恢复**（poll 超时重试复用已导入/上传结果未知甄别/明确拒绝全新重试/批量全部定位失败重试/部分失败进度报告）、目标路径创建 TOCTOU 兜底、移动结果轮询验证（SM-17） |
 | `tests/services/staleTokenError.test.ts` | 5 | `STALE_TOKEN_HINT` 文案一致性 + `isStaleTokenError` 判定 |
-| `tests/utils/activeDoc.test.ts` | 15 | DOM 五种提取策略、候选选择器优先级、上下文优先组合入口 |
+| `tests/utils/activeDoc.test.ts` | 22 | DOM 五种提取策略、候选选择器优先级、上下文优先组合入口、`resolveActiveDocIdDetailed` 置信来源标注（SM-18） |
 | `tests/utils/sql.test.ts` | 3 | `escapeSqlLiteral` 单引号成对转义/原样返回/空值归一化 |
-| `tests/index.transportFlow.test.ts` | 13 | 插件入口编排：进度消息 messageId 原地更新与 `hideMessage` 关闭、成功/失败提示时序、未配置引导、命令上下文传送、配置治理（savePluginConfig 落盘顺序/revision 仲裁）与自动重探测切换提示 |
+| `tests/index.transportFlow.test.ts` | 15 | 插件入口编排：进度消息 messageId 原地更新与 `hideMessage` 关闭、成功/失败提示时序、未配置引导、命令上下文传送、低置信度兜底确认流程（SM-18）、配置治理（savePluginConfig 落盘顺序/revision 仲裁）与自动重探测切换提示 |
 | `tests/components/SettingDialog.test.ts` | 10 | 设置面板连接测试：名称同步/未匹配保留原选择并提示/空列表/残留 Token 自动清除重试/失败保留 Token、自动保存防抖与卸载 flush、卸载后探测续体终止（@vue/test-utils 挂载，fake timers 仅替换 setTimeout/clearTimeout） |
 
-运行方式：`pnpm test`（单次）/ `pnpm test:watch`（监视模式）。当前共 **98 用例**。
+运行方式：`pnpm test`（单次）/ `pnpm test:watch`（监视模式）。当前共 **109 用例**。
 
 ## 4. 构建与脚本
 
@@ -85,7 +84,7 @@ index.ts（编排入口）
 | `pnpm test` / `pnpm test:watch` | Vitest 测试套件 |
 | `pnpm release:*` | 发版流水线（patch/minor/major/changelog，见 `release.js`） |
 
-构建入口（`vite.config.ts` lib.entry）：`src/index.ts` → `index.js`、`src/kernel.ts` → `kernel.js`；`siyuan` 为 external（运行时由思源宿主提供）。
+构建入口（`vite.config.ts` lib.entry）：`src/index.ts` → `index.js`（`kernel.ts` 模板示例已删除，`plugin.json` 不再声明 `#kernels`）；`siyuan` 为 external（运行时由思源宿主提供）。
 
 ## 5. 设计约定
 

@@ -85,7 +85,9 @@ deep watch 对每次击键触发 `emitAutoSave → savePluginConfig → this.con
 
 ## 4. 状态跟踪表
 
-> 修复轮完成于 2026-11-20，验证命令：`pnpm typecheck` ✓ / `pnpm test`（98 passed）✓ / `pnpm build`（含产物校验）✓
+> 修复轮完成于 2026-11-20，验证命令：`pnpm typecheck` ✓ / `pnpm test`（109 passed）✓ / `pnpm build`（含产物校验）✓
+>
+> SM-17~SM-19 与 kernel.ts 去留已于 2026-11-20 经用户逐项决策：SM-17 采用轮询验证方案、SM-18 采用兜底确认方案、SM-19 维持现状、kernel.ts 批准删除。
 
 | ID | 问题 | 优先级 | 修复提交 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -105,11 +107,11 @@ deep watch 对每次击键触发 `emitAutoSave → savePluginConfig → this.con
 | SM-14 | 测试连接静默切换目标笔记本并自动保存 | P1 | `1902129` | 已修复（保留原选择并提示，仅原选中为空时自动选第一个） |
 | SM-15 | 进度消息依赖 showMessage 内部 DOM 结构 | P2 | `e7314b1` | 已修复（稳定 messageId 原地更新 + hideMessage 关闭 + 120s 安全兜底） |
 | SM-16 | 批量传送无进度反馈（串行 poll 最坏数十秒） | P2 | `e7314b1` | 已修复（TransportOptions.onProgress + 编译层 messageId 原地更新） |
-| SM-17 | 100ms/150ms 定时缓冲赌注内核索引事务 | P2 | — | 暂缓（与 SM-08 一并由重查兜底收敛，完全移除需内核索引完成事件，暂无此 API） |
-| SM-18 | activeDoc 低优先级兜底可能传送错误文档 | P2 | — | 暂缓（需产品决策：提示粒度与 UX 取舍；进度提示已显示文档标题供用户发现异常） |
-| SM-19 | 传送流程无取消入口 | P2 | — | 暂缓（需 UI 决策：取消按钮位置与语义） |
+| SM-17 | 100ms/150ms 定时缓冲赌注内核索引事务 | P2 | `0d6ba33` | 已修复（用户决策：moveDocsByID 后改为 `pollMovedDocHPath` 轮询验证直至 hpath 反映目标路径（上限 2s）；创建后 100ms 按决策保留） |
+| SM-18 | activeDoc 低优先级兜底可能传送错误文档 | P2 | `3787601` | 已修复（用户决策：新增 `resolveActiveDocIdDetailed` 置信来源标注，兜底命中时弹出确认框展示文档标题，确认后才传送） |
+| SM-19 | 传送流程无取消入口 | P2 | — | 已评审维持现状（用户决策：SM-04 修复后各阶段均有超时上限，最坏等待有界；取消机制收益/复杂度比不高） |
 
-> SM-17/18/19 为评估后暂缓项：改动涉及 UX 产品决策或缺乏内核支撑，留待后续单独评审。
+> SM-19 经用户评审后维持现状；此前暂缓的 SM-17/SM-18 已按用户决策实施。
 
 ## 5. 内核行为核实记录（siyuan-note 源码）
 

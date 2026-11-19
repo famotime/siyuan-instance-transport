@@ -73,7 +73,7 @@
 
 1. （可选）探测模块 `discovery.ts` 的专项测试（`autoDiscoverInstances` 梯级扫描/去重/协议优先）——RF-002 执行时因聚焦编排链路未纳入
 2. （可选）`SettingDialog.vue` 样式与模板过长，可后续按功能块拆分为子组件
-3. （可选）`kernel.ts` 模板示例是否删除，需用户单独决策（涉及 `plugin.json#kernels` 与 vite lib entry）
+3. ~~`kernel.ts` 模板示例是否删除~~ ✅ 已决策并于状态机修复轮删除（见第 8 节）
 
 ## 8. 隐式状态机修复轮（2026-11-20）
 
@@ -89,8 +89,11 @@
 | `f09d872` | fix(transport) | createDocWithMd 竞态兜底（失败重查降级），抽出 `queryTargetIdsByHPath` 复用 | SM-08 |
 | `3e08d94` | fix(plugin) | savePluginConfig 先落盘后更新内存 + config.revision 同步仲裁 + 重探测切换显式提示 | SM-09/10/11 |
 | `1902129` | fix(setting) | 设置面板 isUnmounted 卸载守卫 + 自动保存 300ms 防抖与卸载 flush + 笔记本未匹配保留原选择并提示 + onFound 选择收敛 | SM-12/13/14 |
+| `0d6ba33` | fix(transport) | 移动结果轮询验证替代固定 sleep（用户决策：轮询验证方案） | SM-17 |
+| `3787601` | fix(plugin) | activeDoc 置信来源标注 + 低置信度兜底命中先确认再传送（用户决策：兜底确认方案） | SM-18 |
+| `d59e4e8` | chore(build) | 删除模板内核插件示例 `src/kernel.ts` + vite entry + `plugin.json#kernels`（用户批准） | RF-006 遗留决策 |
 | 最终提交 | docs | 刷新本文档、project-structure.md、analysis 状态表 | 收尾 |
 
-暂缓项（涉及 UX 产品决策或缺乏内核支撑，留待单独评审）：SM-17（100ms 定时缓冲）、SM-18（activeDoc 低优先级兜底）、SM-19（传送取消入口）。
+SM-19（传送取消入口）经用户评审维持现状：SM-04 修复后各网络阶段均有超时上限，最坏等待有界，取消机制的收益/复杂度比不高。
 
-最终验证：`pnpm typecheck` ✓ / `pnpm test` **98 passed**（7 文件）✓ / `pnpm build` + `verify:package` 产物校验 ✓。
+最终验证：`pnpm typecheck` ✓ / `pnpm test` **109 passed**（7 文件）✓ / `pnpm build` + `verify:package` 产物校验 ✓（package.zip 10 条目）。
