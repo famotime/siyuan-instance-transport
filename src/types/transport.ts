@@ -21,6 +21,12 @@ export interface TargetInstanceConfig {
   autoReloadTree: boolean
   /** 传输后向目标端推送通知气泡 */
   remoteNotify: boolean
+  /**
+   * 配置版本（保存时间戳）。用于跨设备同步仲裁：
+   * onDataChanged 仅接受磁盘 revision 不低于内存的快照，防止旧同步回退新配置。
+   * 缺失视为手动编辑/旧版本配置，总是接受。
+   */
+  revision?: number
 }
 
 export interface TargetNotebook {

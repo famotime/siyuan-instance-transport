@@ -154,26 +154,41 @@ export default class InstanceTransportPlugin extends Plugin {
 
   /**
    * 加载插件持久化配置
+   *
+   * 跨设备同步仲裁：仅当磁盘 revision 不低于内存时接受磁盘快照
+   * （缺失 revision 视为手动编辑/旧版本配置，总是接受），
+   * 防止另一设备的旧同步快照回退本机刚保存的新配置。
    */
   private async loadPluginConfig() {
+    const memoryRevision = typeof this.config.revision === 'number' ? this.config.revision : 0
     try {
       const data = await this.loadData(STORAGE_NAME)
       if (data && typeof data === 'object') {
-        this.config = { ...DEFAULT_CONFIG, ...data }
-      } else {
+        const diskConfig = { ...DEFAULT_CONFIG, ...data } as TargetInstanceConfig
+        const diskRevision = typeof diskConfig.revision === 'number' ? diskConfig.revision : 0
+        if (diskRevision === 0 || diskRevision >= memoryRevision) {
+          this.config = diskConfig
+        }
+      } else if (memoryRevision === 0) {
         this.config = { ...DEFAULT_CONFIG }
       }
     } catch {
-      this.config = { ...DEFAULT_CONFIG }
+      if (memoryRevision === 0) {
+        this.config = { ...DEFAULT_CONFIG }
+      }
     }
   }
 
   /**
    * 保存插件配置
+   *
+   * 先落盘成功再更新内存：saveData 失败时保持内存配置不变，
+   * 避免内存与磁盘分叉后编排层读到未持久化的状态。
    */
   public async savePluginConfig(newConfig: TargetInstanceConfig, silent = false) {
-    this.config = { ...newConfig }
-    await this.saveData(STORAGE_NAME, this.config)
+    const nextConfig: TargetInstanceConfig = { ...newConfig, revision: Date.now() }
+    await this.saveData(STORAGE_NAME, nextConfig)
+    this.config = nextConfig
     if (this.onConfigUpdated) {
       this.onConfigUpdated(this.config)
     }
@@ -259,7 +274,6 @@ export default class InstanceTransportPlugin extends Plugin {
             if (activeToken && isStaleTokenError(testErr)) {
               activeToken = ''
               notebooks = await TransportService.fetchTargetNotebooks(instance.url, '')
-              this.config.apiToken = ''
             } else {
               throw testErr
             }
@@ -267,20 +281,32 @@ export default class InstanceTransportPlugin extends Plugin {
 
           if (notebooks && notebooks.length > 0) {
             console.log(`[传送门] 重新探测成功连通实例: ${instance.url}`)
-            this.config.targetUrl = instance.url
 
-            // 检查目标笔记本是否存在于新实例中
-            const matchedNotebook = notebooks.find(nb => nb.id === this.config.targetNotebookId)
-            if (matchedNotebook) {
-              this.config.targetNotebookName = matchedNotebook.name
+            // 组装新配置快照，连接测试通过后整体持久化，不再直接变异内存配置
+            // （savePluginConfig 先落盘后更新内存，落盘失败时内存保持原状可继续重试）
+            const nextConfig: TargetInstanceConfig = {
+              ...this.config,
+              targetUrl: instance.url,
+              apiToken: activeToken,
+            }
+            const notebookSwitched = !notebooks.some(nb => nb.id === this.config.targetNotebookId)
+            if (!notebookSwitched) {
+              const matchedNotebook = notebooks.find(nb => nb.id === this.config.targetNotebookId)
+              if (matchedNotebook) {
+                nextConfig.targetNotebookName = matchedNotebook.name
+              }
             } else {
               // 若原笔记本不存在，默认使用第一个可用笔记本
-              this.config.targetNotebookId = notebooks[0].id
-              this.config.targetNotebookName = notebooks[0].name
+              nextConfig.targetNotebookId = notebooks[0].id
+              nextConfig.targetNotebookName = notebooks[0].name
             }
 
-            // 持久化保存更新后的配置
-            await this.savePluginConfig(this.config, true)
+            await this.savePluginConfig(nextConfig, true)
+
+            // 目标笔记本被调整时明确告知，不再静默改变传送去向
+            if (notebookSwitched) {
+              showMessage(`[传送门] 目标实例中未找到原笔记本，已切换为「${nextConfig.targetNotebookName}」，请稍后在设置中确认`, 6000, 'info')
+            }
             return true
           }
         } catch (err) {
@@ -309,12 +335,19 @@ export default class InstanceTransportPlugin extends Plugin {
       console.warn('[传送门] 首次发送不成功，尝试自动重新探测目标实例并重发:', firstErr)
       showMessage('[传送门] 首次发送未成功，正在自动重新探测目标实例...', 4000, 'info')
 
+      const targetUrlBefore = this.config.targetUrl
       const redetected = await this.redetectAndUpdateTarget()
       if (!redetected) {
         throw new Error(`首次发送失败，且自动重新探测可用实例未成功 (${firstErr.message || firstErr})`)
       }
 
-      showMessage(`[传送门] 已更新目标实例为 ${this.config.targetUrl}，正在重试发送...`, 4000, 'info')
+      // 目标实例被切换时明确标注来源，让用户知晓文档实际送往何处
+      const urlSwitched = this.config.targetUrl !== targetUrlBefore
+      showMessage(
+        `[传送门] 已更新目标实例为 ${this.config.targetUrl}${urlSwitched ? `（已从 ${targetUrlBefore} 切换）` : ''}，正在重试发送...`,
+        4000,
+        'info',
+      )
       return await action()
     }
   }

@@ -6,7 +6,14 @@ vi.mock('siyuan', () => ({
   showMessage: vi.fn(() => 'transport-progress-mock'),
   hideMessage: vi.fn(),
   getFrontend: vi.fn(() => 'desktop'),
-  Plugin: class Plugin {},
+  // 插件基类的数据持久化方法（savePluginConfig/loadPluginConfig 依赖）
+  Plugin: class Plugin {
+    async saveData(_storageName?: string, _data?: any): Promise<void> {}
+    async loadData(_storageName?: string): Promise<any> {
+      return null
+    }
+    async removeData(_storageName?: string): Promise<void> {}
+  },
   Dialog: class {
     element: HTMLElement
     constructor(options: any) {
@@ -253,5 +260,157 @@ describe('插件传送编排（RF-004 入口层）', () => {
       'error',
     )
     expect(mockedKernelPost).not.toHaveBeenCalledWith(URLS.exportSY, expect.anything())
+  })
+})
+
+describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
+  it('savePluginConfig：先落盘成功再更新内存并写入 revision', async () => {
+    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://127.0.0.1:6806' }))
+    const saveDataSpy = vi.spyOn(plugin, 'saveData').mockResolvedValue(undefined)
+
+    await plugin.savePluginConfig(makeConfig({ targetUrl: 'http://127.0.0.1:6807' }), true)
+
+    expect(saveDataSpy).toHaveBeenCalledTimes(1)
+    expect(plugin.config.targetUrl).toBe('http://127.0.0.1:6807')
+    expect(typeof plugin.config.revision).toBe('number')
+  })
+
+  it('savePluginConfig：落盘失败时内存配置保持不变（不产生内存-磁盘分叉）', async () => {
+    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://127.0.0.1:6806' }))
+    vi.spyOn(plugin, 'saveData').mockRejectedValue(new Error('disk error'))
+
+    await expect(
+      plugin.savePluginConfig(makeConfig({ targetUrl: 'http://127.0.0.1:6807' }), true),
+    ).rejects.toThrow('disk error')
+
+    expect(plugin.config.targetUrl).toBe('http://127.0.0.1:6806')
+    expect(plugin.config.revision).toBeUndefined()
+  })
+
+  it('loadPluginConfig：拒绝比内存更旧的磁盘快照（旧同步回退防护）', async () => {
+    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://memory:6806', revision: 2000 }))
+    vi.spyOn(plugin, 'loadData').mockResolvedValue({
+      ...makeConfig({ targetUrl: 'http://stale-sync:6806' }),
+      revision: 1000,
+    })
+
+    await plugin.onDataChanged('sync')
+
+    expect(plugin.config.targetUrl).toBe('http://memory:6806')
+  })
+
+  it('loadPluginConfig：磁盘 revision 更新时接受新快照', async () => {
+    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://memory:6806', revision: 1000 }))
+    vi.spyOn(plugin, 'loadData').mockResolvedValue({
+      ...makeConfig({ targetUrl: 'http://newer-sync:6806' }),
+      revision: 2000,
+    })
+
+    await plugin.onDataChanged('sync')
+
+    expect(plugin.config.targetUrl).toBe('http://newer-sync:6806')
+  })
+
+  it('loadPluginConfig：无 revision 的磁盘配置（手动编辑/旧版本）总是接受', async () => {
+    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://memory:6806', revision: 2000 }))
+    vi.spyOn(plugin, 'loadData').mockResolvedValue(makeConfig({ targetUrl: 'http://manual:6806' }))
+
+    await plugin.onDataChanged('sync')
+
+    expect(plugin.config.targetUrl).toBe('http://manual:6806')
+  })
+
+  it('自动重探测切换目标实例后，重试提示包含切换来源', async () => {
+    const plugin = await makePlugin(makeConfig({ autoDetect: true, targetUrl: 'http://127.0.0.1:6806' }))
+    let exportCalls = 0
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        exportCalls += 1
+        if (exportCalls === 1) {
+          return { code: -1, msg: 'export boom', data: null }
+        }
+        return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6807/tmp/export-doc1.zip' } }
+      }
+      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+    })
+    stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
+          return { code: 0, msg: '', data: [{ id: 'new1', hpath: '/T1' }] }
+        }
+        return { code: 0, msg: '', data: [] }
+      }
+      if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
+      if (url.includes('/tmp/export')) return zipResponse()
+      return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
+    })
+    const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockResolvedValue([
+      { url: 'http://127.0.0.1:6807', needToken: false, isLocal: true },
+    ])
+    const notebooksSpy = vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([
+      { id: 'nb1', name: '笔记一', closed: false },
+    ])
+
+    try {
+      await plugin.handleTransportDoc('doc1')
+
+      // 重探测切换实例并持久化；重试发送成功
+      expect(plugin.config.targetUrl).toBe('http://127.0.0.1:6807')
+      expect(exportCalls).toBe(2)
+      const switchMsg = mockedShow.mock.calls.find(([msg]) => String(msg).includes('已更新目标实例为'))
+      expect(switchMsg?.[0]).toContain('已从 http://127.0.0.1:6806 切换')
+      const successCall = mockedShow.mock.calls.find(([msg]) => String(msg).includes('已成功传送'))
+      expect(successCall).toBeTruthy()
+    } finally {
+      discoverSpy.mockRestore()
+      notebooksSpy.mockRestore()
+    }
+  })
+
+  it('重探测目标实例缺少原笔记本时切换到第一个可用并明确提示', async () => {
+    const plugin = await makePlugin(makeConfig({ autoDetect: true, targetUrl: 'http://127.0.0.1:6806' }))
+    let exportCalls = 0
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        exportCalls += 1
+        if (exportCalls === 1) {
+          return { code: -1, msg: 'export boom', data: null }
+        }
+        return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' } }
+      }
+      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+    })
+    stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
+          return { code: 0, msg: '', data: [{ id: 'new1', hpath: '/T1' }] }
+        }
+        return { code: 0, msg: '', data: [] }
+      }
+      if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
+      if (url.includes('/tmp/export')) return zipResponse()
+      return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
+    })
+    const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockResolvedValue([
+      { url: 'http://127.0.0.1:6806', needToken: false, isLocal: true },
+    ])
+    // 目标实例上只有另一个笔记本
+    const notebooksSpy = vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([
+      { id: 'nb9', name: '备用库', closed: false },
+    ])
+
+    try {
+      await plugin.handleTransportDoc('doc1')
+
+      expect(plugin.config.targetNotebookId).toBe('nb9')
+      expect(plugin.config.targetNotebookName).toBe('备用库')
+      const switchMsg = mockedShow.mock.calls.find(([msg]) => String(msg).includes('目标实例中未找到原笔记本'))
+      expect(switchMsg?.[0]).toContain('已切换为「备用库」')
+    } finally {
+      discoverSpy.mockRestore()
+      notebooksSpy.mockRestore()
+    }
   })
 })
