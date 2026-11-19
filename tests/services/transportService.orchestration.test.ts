@@ -185,6 +185,22 @@ describe('TransportService.postToTarget（传输层）', () => {
     const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
     expect(res).toEqual({ ok: false, status: 0, data: null })
   })
+
+  it('传入外部 signal 时监听器用后移除，不随调用堆积', async () => {
+    const fetchMock = stubFetch(() => kernelOk(null))
+    const controller = new AbortController()
+    const removeSpy = vi.spyOn(controller.signal, 'removeEventListener')
+
+    await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {}, {}, 5000, controller.signal)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+    // 连续多次调用同一 signal 不会堆积监听器
+    removeSpy.mockClear()
+    await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {}, {}, 5000, controller.signal)
+    await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {}, {}, 5000, controller.signal)
+    expect(removeSpy).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('TransportService.fetchTargetNotebooks', () => {
@@ -229,6 +245,18 @@ describe('TransportService.fetchTargetNotebooks', () => {
   it('思源业务 code!==0 时透传其 msg', async () => {
     stubFetch(() => kernelOk(null, -1, 'notebook busy'))
     await expect(TransportService.fetchTargetNotebooks('http://127.0.0.1:6806')).rejects.toThrow('notebook busy')
+  })
+
+  it('内核代理连接失败（status 0）时给出连接性文案而非状态码异常', async () => {
+    // 直连 fetch 失败 + 内核代理 code!==0 → postToTarget 返回 {ok:false, status:0}
+    mockedKernelPost.mockResolvedValue(kernelOk(null, -1, 'connect target failed'))
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('fetch failed: network blocked')
+    }))
+
+    await expect(
+      TransportService.fetchTargetNotebooks('http://127.0.0.1:6806'),
+    ).rejects.toThrow('无法连接至目标实例 (http://127.0.0.1:6806)')
   })
 })
 

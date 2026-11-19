@@ -176,6 +176,11 @@ export async function fetchTargetNotebooks(
         }
         throw new Error('API Token 鉴权失败 (HTTP 401)。请检查目标实例的 API Token 是否正确，或尝试清空 Token')
       }
+      if (res.status === 0) {
+        // status 0 表示请求未到达目标端（内核代理连接失败/本地中止），
+        // 而非目标端返回了异常状态码，给出与直连失败一致的连接性文案
+        throw new Error(`无法连接至目标实例 (${cleanUrl})，请确认目标实例已启动且端口正确`)
+      }
       throw new Error(`HTTP 状态码异常: ${res.status}`)
     }
 

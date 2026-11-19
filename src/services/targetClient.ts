@@ -76,13 +76,16 @@ export async function postToTarget(
   }
 
   // 非 Mixed Content 场景：优先直接使用 fetch
-  try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort(), { once: true })
-    }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // 外部信号中止时联动内部 controller；用后必须移除监听，
+  // 否则局域网扫描等单 signal 高频调用场景会持续堆积监听器
+  const forwardAbort = () => controller.abort()
+  if (signal) {
+    signal.addEventListener('abort', forwardAbort, { once: true })
+  }
 
+  try {
     const res = await fetch(fullUrl, {
       method: 'POST',
       headers: {
@@ -92,7 +95,6 @@ export async function postToTarget(
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
-    clearTimeout(timer)
 
     let json: any = null
     try {
@@ -112,6 +114,11 @@ export async function postToTarget(
       return { ok: false, status: 0, data: null }
     }
     return postViaKernelProxy(fullUrl, payload, headers, timeoutMs)
+  } finally {
+    clearTimeout(timer)
+    if (signal) {
+      signal.removeEventListener('abort', forwardAbort)
+    }
   }
 }
 
