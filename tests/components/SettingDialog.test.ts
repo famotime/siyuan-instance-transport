@@ -21,9 +21,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import SettingDialog from '@/components/SettingDialog.vue'
 import { TransportService } from '@/services/transportService'
 import { setPlugin } from '@/main'
-import type { TargetInstanceConfig, TargetNotebook } from '@/types/transport'
+import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 
 const staleTokenError = new Error('目标实例未开启鉴权（或无需 Token），当前填写的 API Token 不匹配导致 401。请清空 API Token 后重试')
+
+/** 与组件内的自动保存防抖间隔保持一致 */
+const AUTO_SAVE_DEBOUNCE_MS = 300
 
 function makeConfig(overrides: Partial<TargetInstanceConfig> = {}): TargetInstanceConfig {
   return {
@@ -52,6 +55,9 @@ async function mountAndClickTest() {
   expect(testBtn, '应存在测试连接按钮').toBeTruthy()
   await testBtn!.trigger('click')
   await flushPromises()
+  // 推进防抖计时器，落盘挂起的自动保存
+  await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
+  await flushPromises()
   return wrapper
 }
 
@@ -59,13 +65,16 @@ beforeEach(() => {
   document.body.innerHTML = ''
   // 提供插件单例，供组件 onMounted 绑定 onConfigUpdated
   setPlugin({ onConfigUpdated: undefined } as any)
+  // 仅替换 setTimeout/clearTimeout（防抖断言需要），保留 setImmediate 供 flushPromises 使用
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
-describe('SettingDialog 笔记本同步逻辑（RF-005）', () => {
+describe('SettingDialog 笔记本同步逻辑（RF-005 + SM-14）', () => {
   it('连接成功且选中笔记本在列表中：同步最新名称并自动保存', async () => {
     vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([nb('nb1', '新名称'), nb('nb2', '其他')])
     const wrapper = await mountAndClickTest()
@@ -81,12 +90,13 @@ describe('SettingDialog 笔记本同步逻辑（RF-005）', () => {
     expect(lastConfig.targetNotebookId).toBe('nb1')
   })
 
-  it('连接成功但选中笔记本不在列表中：默认选中第一个', async () => {
+  it('连接成功但选中笔记本不在列表中：保留原选择并提示重新选择（不静默改写）', async () => {
     vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([nb('nb9', '另一个库')])
     const wrapper = await mountAndClickTest()
 
-    expect((wrapper.vm as any).form.targetNotebookId).toBe('nb9')
-    expect((wrapper.vm as any).form.targetNotebookName).toBe('另一个库')
+    expect((wrapper.vm as any).form.targetNotebookId).toBe('nb1')
+    expect((wrapper.vm as any).form.targetNotebookName).toBe('旧名称')
+    expect(wrapper.find('.status-bar').text()).toContain('未找到原选中的笔记本')
   })
 
   it('目标实例无打开笔记本：提示告警且不改动选中项', async () => {
@@ -109,6 +119,7 @@ describe('SettingDialog 笔记本同步逻辑（RF-005）', () => {
     const testBtn = wrapper.findAll('button').find(btn => btn.text().includes('测试连接并刷新列表'))
     await testBtn!.trigger('click')
     await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
 
     // 第一次调用携带旧 Token，重试调用不带 Token
     expect(spy).toHaveBeenCalledTimes(2)
@@ -128,8 +139,122 @@ describe('SettingDialog 笔记本同步逻辑（RF-005）', () => {
     const testBtn = wrapper.findAll('button').find(btn => btn.text().includes('测试连接并刷新列表'))
     await testBtn!.trigger('click')
     await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
 
     expect(wrapper.find('.status-bar').text()).toContain('✗ 连接失败: 无法连接至目标实例')
     expect((wrapper.vm as any).form.apiToken).toBe('keep-token')
+  })
+})
+
+describe('SettingDialog 自动保存治理（SM-13）', () => {
+  it('表单变更在防抖期内不立即保存，推进计时器后才落盘', async () => {
+    const wrapper = mount(SettingDialog, { props: { initialConfig: makeConfig() } })
+    await flushPromises()
+
+    ;(wrapper.vm as any).form.targetName = '防抖改名'
+    await flushPromises()
+    expect(wrapper.emitted('change')).toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
+    await flushPromises()
+    const changes = wrapper.emitted('change')
+    expect(changes?.length).toBe(1)
+    expect((changes!.at(-1)![0] as TargetInstanceConfig).targetName).toBe('防抖改名')
+  })
+
+  it('连续多次表单变更合并为一次防抖保存', async () => {
+    const wrapper = mount(SettingDialog, { props: { initialConfig: makeConfig() } })
+    await flushPromises()
+
+    ;(wrapper.vm as any).form.targetName = '改名一'
+    await flushPromises()
+    ;(wrapper.vm as any).form.targetName = '改名二'
+    await flushPromises()
+    ;(wrapper.vm as any).form.targetName = '改名三'
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
+    await flushPromises()
+
+    const changes = wrapper.emitted('change')
+    expect(changes?.length).toBe(1)
+    expect((changes!.at(-1)![0] as TargetInstanceConfig).targetName).toBe('改名三')
+  })
+
+  it('弹窗卸载时立即落盘挂起的防抖保存（flush on unmount）', async () => {
+    // 卸载后 wrapper.emitted() 不可靠，改用 onChange 监听断言
+    const changeSpy = vi.fn()
+    const wrapper = mount(SettingDialog, {
+      props: { initialConfig: makeConfig(), onChange: changeSpy },
+    })
+    await flushPromises()
+
+    ;(wrapper.vm as any).form.targetName = '关闭前改名'
+    await flushPromises()
+    expect(changeSpy).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+    await flushPromises()
+
+    expect(changeSpy).toHaveBeenCalledTimes(1)
+    expect(changeSpy.mock.calls[0][0].targetName).toBe('关闭前改名')
+  })
+})
+
+describe('SettingDialog 探测生命周期（SM-12）', () => {
+  it('弹窗卸载后探测续体不再改写表单或触发保存', async () => {
+    let resolveDiscovery: (list: any[]) => void = () => {}
+    const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockImplementation(
+      () => new Promise(resolve => {
+        resolveDiscovery = resolve
+      }),
+    )
+    const wrapper = mount(SettingDialog, {
+      props: { initialConfig: makeConfig({ autoDetect: true, targetUrl: '' }) },
+    })
+    await flushPromises()
+
+    const refreshBtn = wrapper.findAll('button').find(btn => btn.text().includes('重新探测'))
+    expect(refreshBtn, '应存在重新探测按钮').toBeTruthy()
+    await refreshBtn!.trigger('click')
+    await flushPromises()
+
+    // 探测挂起期间关闭弹窗
+    wrapper.unmount()
+    resolveDiscovery([{ url: 'http://127.0.0.1:6807', needToken: false, isLocal: true }])
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect((wrapper.vm as any).form.targetUrl).toBe('')
+    expect(wrapper.emitted('change')).toBeUndefined()
+    discoverSpy.mockRestore()
+  })
+
+  it('探测发现实例时仅在尚未选定目标地址的情况下自动选定', async () => {
+    // onFound 实时回调与探测完成均不应覆盖已配置的 targetUrl（其在发现列表中）
+    const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockImplementation(
+      async (_signal, onFound) => {
+        const items: DiscoveredInstance[] = [
+          { url: 'http://127.0.0.1:6807', needToken: false, isLocal: true },
+          { url: 'http://127.0.0.1:6806', needToken: false, isLocal: true },
+        ]
+        items.forEach(item => onFound?.(item))
+        return items
+      },
+    )
+    vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([nb('nb1', '笔记一')])
+    const wrapper = mount(SettingDialog, {
+      props: { initialConfig: makeConfig({ autoDetect: true, targetUrl: 'http://127.0.0.1:6806' }) },
+    })
+    await flushPromises()
+
+    const refreshBtn = wrapper.findAll('button').find(btn => btn.text().includes('重新探测'))
+    await refreshBtn!.trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
+
+    // 已配置的 targetUrl 在发现列表中 → 保持不覆盖
+    expect((wrapper.vm as any).form.targetUrl).toBe('http://127.0.0.1:6806')
+    discoverSpy.mockRestore()
   })
 })

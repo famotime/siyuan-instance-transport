@@ -290,10 +290,23 @@ const hasTriggeredDiscovery = ref(false)
 let isInitialized = false
 let isExternalUpdating = false
 let currentAbortController: AbortController | null = null
+/** 组件卸载标志：卸载后的异步续体（探测/连接测试）不得再改写表单或触发保存 */
+let isUnmounted = false
 
-// 触发自动保存
-const emitAutoSave = () => {
-  if (!isInitialized || isExternalUpdating) return
+/** 自动保存防抖间隔：逐键输入不再逐字符写盘与污染插件运行时配置 */
+const AUTO_SAVE_DEBOUNCE_MS = 300
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+const cancelPendingSave = () => {
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer)
+    autoSaveTimer = null
+  }
+}
+
+const doEmitSave = () => {
+  autoSaveTimer = null
+  if (!isInitialized || isExternalUpdating || isUnmounted) return
   if (form.targetNotebookId && notebooks.value.length > 0) {
     const matched = notebooks.value.find(nb => nb.id === form.targetNotebookId)
     if (matched) {
@@ -301,6 +314,21 @@ const emitAutoSave = () => {
     }
   }
   emit('change', { ...form })
+}
+
+// 触发自动保存（防抖）
+const emitAutoSave = () => {
+  if (!isInitialized || isExternalUpdating || isUnmounted) return
+  cancelPendingSave()
+  autoSaveTimer = setTimeout(doEmitSave, AUTO_SAVE_DEBOUNCE_MS)
+}
+
+// 立即落盘挂起的防抖保存（弹窗关闭前调用，避免输入改动丢失）
+const flushPendingSave = () => {
+  if (autoSaveTimer) {
+    cancelPendingSave()
+    doEmitSave()
+  }
 }
 
 // 监听配置表单变动，实现自动保存
@@ -312,32 +340,45 @@ watch(
   { deep: true },
 )
 
-// 将拉取到的笔记本列表应用至表单：更新选项列表；若当前选中 ID 在列表中则同步最新名称，否则默认选中第一个
-const applyNotebookList = (list: TargetNotebook[]) => {
+// 将拉取到的笔记本列表应用至表单：更新选项列表并同步名称。
+// 原选中项不在列表中时保留原选择并返回 kept（由调用方提示重新选择），
+// 仅在原选中为空时自动选中第一个——避免仅因"测试连接"就静默改写
+// 用户已配置的目标笔记本
+const applyNotebookList = (list: TargetNotebook[]): 'synced' | 'kept' | 'selected-first' => {
   notebooks.value = list
-  if (list.length > 0) {
-    const matched = list.find(item => item.id === form.targetNotebookId)
-    if (matched) {
-      form.targetNotebookName = matched.name
-    } else {
-      form.targetNotebookId = list[0].id
-      form.targetNotebookName = list[0].name
-    }
+  if (list.length === 0) return 'kept'
+  const matched = list.find(item => item.id === form.targetNotebookId)
+  if (matched) {
+    form.targetNotebookName = matched.name
+    return 'synced'
   }
+  if (!form.targetNotebookId) {
+    form.targetNotebookId = list[0].id
+    form.targetNotebookName = list[0].name
+    return 'selected-first'
+  }
+  return 'kept'
 }
 
 // 测试连接并刷新笔记本列表
 const testAndFetchNotebooks = async () => {
+  if (isUnmounted || testing.value) return
   testing.value = true
   statusMsg.value = '正在连接目标实例...'
   statusType.value = 'info'
 
   try {
     const list = await TransportService.fetchTargetNotebooks(form.targetUrl, form.apiToken)
+    if (isUnmounted) return
     if (list.length > 0) {
-      applyNotebookList(list)
-      statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本`
-      statusType.value = 'success'
+      const applyResult = applyNotebookList(list)
+      if (applyResult === 'kept') {
+        statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本`
+        statusType.value = 'info'
+      } else {
+        statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本`
+        statusType.value = 'success'
+      }
     } else {
       statusMsg.value = '⚠️ 连接成功，但目标实例中没有打开的笔记本'
       statusType.value = 'error'
@@ -348,10 +389,16 @@ const testAndFetchNotebooks = async () => {
       form.apiToken = ''
       try {
         const retryList = await TransportService.fetchTargetNotebooks(form.targetUrl, '')
+        if (isUnmounted) return
         if (retryList.length > 0) {
-          applyNotebookList(retryList)
-          statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
-          statusType.value = 'success'
+          const applyResult = applyNotebookList(retryList)
+          if (applyResult === 'kept') {
+            statusMsg.value = `✓ 连接成功（已自动清除不匹配的 API Token）！已检测到 ${retryList.length} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本`
+            statusType.value = 'info'
+          } else {
+            statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
+            statusType.value = 'success'
+          }
           return
         }
       } catch {
@@ -369,7 +416,7 @@ const testAndFetchNotebooks = async () => {
 
 // 触发自动探测局域网/本机思源实例
 const triggerDiscovery = async () => {
-  if (discovering.value) return
+  if (discovering.value || isUnmounted) return
   if (currentAbortController) {
     currentAbortController.abort()
   }
@@ -388,14 +435,17 @@ const triggerDiscovery = async () => {
         // 实时追加新发现的实例
         if (!discoveredInstances.value.some(inst => inst.url === item.url)) {
           discoveredInstances.value.push(item)
-          // 若当前尚未选定 targetUrl，或仅发现首个实例时，自动临时选定
-          if (!form.targetUrl || discoveredInstances.value.length === 1) {
+          // 仅在尚未选定 targetUrl 时自动选定首个发现项，不覆盖用户已配置的地址
+          if (!form.targetUrl) {
             form.targetUrl = item.url
           }
         }
       },
       form.targetUrl,
     )
+
+    // 弹窗在探测期间被关闭：终止续体，不再改写表单/触发保存
+    if (isUnmounted) return
 
     discoveredInstances.value = list
 
@@ -475,6 +525,8 @@ onMounted(() => {
     const plugin = getPlugin() as any
     if (plugin) {
       plugin.onConfigUpdated = (newConfig: TargetInstanceConfig) => {
+        // 取消挂起的防抖保存，避免外部回写触发多余的保存循环
+        cancelPendingSave()
         isExternalUpdating = true
         Object.assign(form, newConfig)
         if (newConfig.targetNotebookId && !notebooks.value.some(nb => nb.id === newConfig.targetNotebookId)) {
@@ -495,12 +547,15 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  // 先解绑外部配置监听（避免 flush 触发的外部回写），再落盘挂起的防抖保存
   try {
     const plugin = getPlugin() as any
     if (plugin && plugin.onConfigUpdated) {
       plugin.onConfigUpdated = undefined
     }
   } catch {}
+  flushPendingSave()
+  isUnmounted = true
   if (currentAbortController) {
     currentAbortController.abort()
   }
