@@ -38,7 +38,10 @@
                 :disabled="form.autoDetect"
                 placeholder="http://127.0.0.1:6517"
               />
-              <label class="auto-detect-inline" title="开启后自动探测局域网或本机思源实例">
+              <label
+                class="auto-detect-inline"
+                title="开启后自动探测局域网或本机思源实例"
+              >
                 <input
                   v-model="form.autoDetect"
                   type="checkbox"
@@ -50,7 +53,10 @@
             </div>
 
             <!-- 未开启自动探测：展示快速端口填充 -->
-            <div v-if="!form.autoDetect" class="quick-ports">
+            <div
+              v-if="!form.autoDetect"
+              class="quick-ports"
+            >
               <span class="quick-label">快速填充:</span>
               <button
                 type="button"
@@ -124,7 +130,10 @@
                 v-model="form.targetNotebookId"
                 class="b3-select fn__flex-center notebook-select"
               >
-                <option value="" disabled>选择笔记本</option>
+                <option
+                  value=""
+                  disabled
+                >选择笔记本</option>
                 <option
                   v-for="nb in notebooks"
                   :key="nb.id"
@@ -198,12 +207,25 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { getPlugin } from '@/main'
-import { isStaleTokenError, TransportService } from '@/services/transportService'
+import type {
+  DiscoveredInstance,
+  TargetInstanceConfig,
+  TargetNotebook,
+} from '@/types/transport'
+import {
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import DiscoveryStatusBar from '@/components/setting/DiscoveryStatusBar.vue'
 import InstanceList from '@/components/setting/InstanceList.vue'
-import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
+import { getPlugin } from '@/main'
+import {
+  isStaleTokenError,
+  TransportService,
+} from '@/services/transportService'
 
 const props = defineProps<{
   initialConfig: TargetInstanceConfig
@@ -258,7 +280,7 @@ const doEmitSave = () => {
   autoSaveTimer = null
   if (!isInitialized || isExternalUpdating || isUnmounted) return
   if (form.targetNotebookId && notebooks.value.length > 0) {
-    const matched = notebooks.value.find(nb => nb.id === form.targetNotebookId)
+    const matched = notebooks.value.find((nb) => nb.id === form.targetNotebookId)
     if (matched) {
       form.targetNotebookName = matched.name
     }
@@ -297,7 +319,7 @@ watch(
 const applyNotebookList = (list: TargetNotebook[]): 'synced' | 'kept' | 'selected-first' => {
   notebooks.value = list
   if (list.length === 0) return 'kept'
-  const matched = list.find(item => item.id === form.targetNotebookId)
+  const matched = list.find((item) => item.id === form.targetNotebookId)
   if (matched) {
     form.targetNotebookName = matched.name
     return 'synced'
@@ -340,17 +362,21 @@ const testAndFetchNotebooks = async () => {
       try {
         const retryList = await TransportService.fetchTargetNotebooks(form.targetUrl, '')
         if (isUnmounted) return
-        if (retryList.length > 0) {
-          const applyResult = applyNotebookList(retryList)
-          if (applyResult === 'kept') {
-            statusMsg.value = `✓ 连接成功（已自动清除不匹配的 API Token）！已检测到 ${retryList.length} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本`
-            statusType.value = 'info'
-          } else {
-            statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
-            statusType.value = 'success'
-          }
+        if (retryList.length === 0) {
+          // 重试连接成功但无打开笔记本：如实提示，避免落入下方"连接失败"误报
+          statusMsg.value = '⚠️ 连接成功（已自动清除不匹配的 API Token），但目标实例中没有打开的笔记本'
+          statusType.value = 'error'
           return
         }
+        const applyResult = applyNotebookList(retryList)
+        if (applyResult === 'kept') {
+          statusMsg.value = `✓ 连接成功（已自动清除不匹配的 API Token）！已检测到 ${retryList.length} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本`
+          statusType.value = 'info'
+        } else {
+          statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
+          statusType.value = 'success'
+        }
+        return
       } catch {
         // 重试失败则继续抛出原始错误
       }
@@ -362,6 +388,20 @@ const testAndFetchNotebooks = async () => {
     testing.value = false
     emitAutoSave()
   }
+}
+
+// 用户手动选择某个探测到的实例作为发送目标
+const selectTargetInstance = async (item: DiscoveredInstance) => {
+  form.targetUrl = item.url
+  if (item.needToken && !form.apiToken) {
+    statusMsg.value = `⚠️ 目标实例 (${item.url}) 开启了 API 鉴权，请在下方填写 Token`
+    statusType.value = 'info'
+  } else {
+    statusMsg.value = `✓ 已选择目标实例: ${item.url}${item.version ? ` (v${item.version})` : ''}，正在拉取笔记本...`
+    statusType.value = 'info'
+    await testAndFetchNotebooks()
+  }
+  emitAutoSave()
 }
 
 // 触发自动探测局域网/本机思源实例
@@ -383,7 +423,7 @@ const triggerDiscovery = async () => {
       currentAbortController.signal,
       (item) => {
         // 实时追加新发现的实例
-        if (!discoveredInstances.value.some(inst => inst.url === item.url)) {
+        if (!discoveredInstances.value.some((inst) => inst.url === item.url)) {
           discoveredInstances.value.push(item)
           // 仅在尚未选定 targetUrl 时自动选定首个发现项，不覆盖用户已配置的地址
           if (!form.targetUrl) {
@@ -420,7 +460,7 @@ const triggerDiscovery = async () => {
       statusType.value = 'info'
 
       // 若当前已选的目标地址在发现列表中，保持并测试刷新笔记本
-      const currentMatched = list.find(it => it.url === form.targetUrl)
+      const currentMatched = list.find((it) => it.url === form.targetUrl)
       if (currentMatched) {
         if (!currentMatched.needToken || form.apiToken) {
           await testAndFetchNotebooks()
@@ -439,20 +479,6 @@ const triggerDiscovery = async () => {
     discovering.value = false
     emitAutoSave()
   }
-}
-
-// 用户手动选择某个探测到的实例作为发送目标
-const selectTargetInstance = async (item: DiscoveredInstance) => {
-  form.targetUrl = item.url
-  if (item.needToken && !form.apiToken) {
-    statusMsg.value = `⚠️ 目标实例 (${item.url}) 开启了 API 鉴权，请在下方填写 Token`
-    statusType.value = 'info'
-  } else {
-    statusMsg.value = `✓ 已选择目标实例: ${item.url}${item.version ? ` (v${item.version})` : ''}，正在拉取笔记本...`
-    statusType.value = 'info'
-    await testAndFetchNotebooks()
-  }
-  emitAutoSave()
 }
 
 // 自动探测开关状态改变事件
@@ -479,7 +505,7 @@ onMounted(() => {
         cancelPendingSave()
         isExternalUpdating = true
         Object.assign(form, newConfig)
-        if (newConfig.targetNotebookId && !notebooks.value.some(nb => nb.id === newConfig.targetNotebookId)) {
+        if (newConfig.targetNotebookId && !notebooks.value.some((nb) => nb.id === newConfig.targetNotebookId)) {
           notebooks.value.push({
             id: newConfig.targetNotebookId,
             name: newConfig.targetNotebookName || '已保存笔记本',

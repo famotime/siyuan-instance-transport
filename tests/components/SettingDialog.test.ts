@@ -1,8 +1,32 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type {
+  DiscoveredInstance,
+  TargetInstanceConfig,
+  TargetNotebook,
+} from '@/types/transport'
+
+import {
+  flushPromises,
+  mount,
+} from '@vue/test-utils'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+import SettingDialog from '@/components/SettingDialog.vue'
+import { setPlugin } from '@/main'
+import { TransportService } from '@/services/transportService'
 
 // SettingDialog 依赖 `siyuan` 宿主模块与插件单例（@/main）
 vi.mock('siyuan', () => ({
-  fetchSyncPost: vi.fn(async () => ({ code: 0, data: null, msg: '' })),
+  fetchSyncPost: vi.fn(async () => ({
+    code: 0,
+    data: null,
+    msg: '',
+  })),
   showMessage: vi.fn(() => 123),
   getFrontend: vi.fn(() => 'desktop'),
   Plugin: class Plugin {},
@@ -16,12 +40,6 @@ vi.mock('siyuan', () => ({
     destroy() {}
   },
 }))
-
-import { flushPromises, mount } from '@vue/test-utils'
-import SettingDialog from '@/components/SettingDialog.vue'
-import { TransportService } from '@/services/transportService'
-import { setPlugin } from '@/main'
-import type { DiscoveredInstance, TargetInstanceConfig, TargetNotebook } from '@/types/transport'
 
 const staleTokenError = new Error('目标实例未开启鉴权（或无需 Token），当前填写的 API Token 不匹配导致 401。请清空 API Token 后重试')
 
@@ -44,14 +62,18 @@ function makeConfig(overrides: Partial<TargetInstanceConfig> = {}): TargetInstan
 }
 
 function nb(id: string, name: string): TargetNotebook {
-  return { id, name, closed: false }
+  return {
+    id,
+    name,
+    closed: false,
+  }
 }
 
 async function mountAndClickTest() {
   const wrapper = mount(SettingDialog, {
     props: { initialConfig: makeConfig() },
   })
-  const testBtn = wrapper.findAll('button').find(btn => btn.text().includes('测试连接并刷新列表'))
+  const testBtn = wrapper.findAll('button').find((btn) => btn.text().includes('测试连接并刷新列表'))
   expect(testBtn, '应存在测试连接按钮').toBeTruthy()
   await testBtn!.trigger('click')
   await flushPromises()
@@ -74,7 +96,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('SettingDialog 笔记本同步逻辑（RF-005 + SM-14）', () => {
+describe('settingDialog 笔记本同步逻辑（RF-005 + SM-14）', () => {
   it('连接成功且选中笔记本在列表中：同步最新名称并自动保存', async () => {
     vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([nb('nb1', '新名称'), nb('nb2', '其他')])
     const wrapper = await mountAndClickTest()
@@ -116,7 +138,7 @@ describe('SettingDialog 笔记本同步逻辑（RF-005 + SM-14）', () => {
     const wrapper = mount(SettingDialog, {
       props: { initialConfig: makeConfig({ apiToken: 'stale-token' }) },
     })
-    const testBtn = wrapper.findAll('button').find(btn => btn.text().includes('测试连接并刷新列表'))
+    const testBtn = wrapper.findAll('button').find((btn) => btn.text().includes('测试连接并刷新列表'))
     await testBtn!.trigger('click')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
@@ -131,12 +153,33 @@ describe('SettingDialog 笔记本同步逻辑（RF-005 + SM-14）', () => {
     expect((wrapper.vm as any).form.targetNotebookName).toBe('清 Token 后的库')
   })
 
+  it('残留旧 Token 触发 401 且清 Token 重试成功但无笔记本：提示告警而非连接失败', async () => {
+    vi.spyOn(TransportService, 'fetchTargetNotebooks')
+      .mockRejectedValueOnce(staleTokenError)
+      .mockResolvedValueOnce([])
+
+    const wrapper = mount(SettingDialog, {
+      props: { initialConfig: makeConfig({ apiToken: 'stale-token' }) },
+    })
+    const testBtn = wrapper.findAll('button').find((btn) => btn.text().includes('测试连接并刷新列表'))
+    await testBtn!.trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
+
+    expect(wrapper.find('.status-bar').text()).toContain('没有打开的笔记本')
+    // 不得回退为携带旧 Token 的原始错误文案（连接实际已成功）
+    expect(wrapper.find('.status-bar').text()).not.toContain('✗ 连接失败')
+    expect((wrapper.vm as any).form.apiToken).toBe('')
+    // 无笔记本时不改动原选中项
+    expect((wrapper.vm as any).form.targetNotebookId).toBe('nb1')
+  })
+
   it('普通连接失败：展示错误消息且保留 Token', async () => {
     vi.spyOn(TransportService, 'fetchTargetNotebooks').mockRejectedValue(new Error('无法连接至目标实例'))
     const wrapper = mount(SettingDialog, {
       props: { initialConfig: makeConfig({ apiToken: 'keep-token' }) },
     })
-    const testBtn = wrapper.findAll('button').find(btn => btn.text().includes('测试连接并刷新列表'))
+    const testBtn = wrapper.findAll('button').find((btn) => btn.text().includes('测试连接并刷新列表'))
     await testBtn!.trigger('click')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
@@ -146,7 +189,7 @@ describe('SettingDialog 笔记本同步逻辑（RF-005 + SM-14）', () => {
   })
 })
 
-describe('SettingDialog 自动保存治理（SM-13）', () => {
+describe('settingDialog 自动保存治理（SM-13）', () => {
   it('表单变更在防抖期内不立即保存，推进计时器后才落盘', async () => {
     const wrapper = mount(SettingDialog, { props: { initialConfig: makeConfig() } })
     await flushPromises()
@@ -184,7 +227,10 @@ describe('SettingDialog 自动保存治理（SM-13）', () => {
     // 卸载后 wrapper.emitted() 不可靠，改用 onChange 监听断言
     const changeSpy = vi.fn()
     const wrapper = mount(SettingDialog, {
-      props: { initialConfig: makeConfig(), onChange: changeSpy },
+      props: {
+        initialConfig: makeConfig(),
+        onChange: changeSpy,
+      },
     })
     await flushPromises()
 
@@ -200,27 +246,36 @@ describe('SettingDialog 自动保存治理（SM-13）', () => {
   })
 })
 
-describe('SettingDialog 探测生命周期（SM-12）', () => {
+describe('settingDialog 探测生命周期（SM-12）', () => {
   it('弹窗卸载后探测续体不再改写表单或触发保存', async () => {
     let resolveDiscovery: (list: any[]) => void = () => {}
     const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockImplementation(
-      () => new Promise(resolve => {
+      () => new Promise((resolve) => {
         resolveDiscovery = resolve
       }),
     )
     const wrapper = mount(SettingDialog, {
-      props: { initialConfig: makeConfig({ autoDetect: true, targetUrl: '' }) },
+      props: {
+        initialConfig: makeConfig({
+          autoDetect: true,
+          targetUrl: '',
+        }),
+      },
     })
     await flushPromises()
 
-    const refreshBtn = wrapper.findAll('button').find(btn => btn.text().includes('重新探测'))
+    const refreshBtn = wrapper.findAll('button').find((btn) => btn.text().includes('重新探测'))
     expect(refreshBtn, '应存在重新探测按钮').toBeTruthy()
     await refreshBtn!.trigger('click')
     await flushPromises()
 
     // 探测挂起期间关闭弹窗
     wrapper.unmount()
-    resolveDiscovery([{ url: 'http://127.0.0.1:6807', needToken: false, isLocal: true }])
+    resolveDiscovery([{
+      url: 'http://127.0.0.1:6807',
+      needToken: false,
+      isLocal: true,
+    }])
     await flushPromises()
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
     await flushPromises()
@@ -235,20 +290,33 @@ describe('SettingDialog 探测生命周期（SM-12）', () => {
     const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockImplementation(
       async (_signal, onFound) => {
         const items: DiscoveredInstance[] = [
-          { url: 'http://127.0.0.1:6807', needToken: false, isLocal: true },
-          { url: 'http://127.0.0.1:6806', needToken: false, isLocal: true },
+          {
+            url: 'http://127.0.0.1:6807',
+            needToken: false,
+            isLocal: true,
+          },
+          {
+            url: 'http://127.0.0.1:6806',
+            needToken: false,
+            isLocal: true,
+          },
         ]
-        items.forEach(item => onFound?.(item))
+        items.forEach((item) => onFound?.(item))
         return items
       },
     )
     vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([nb('nb1', '笔记一')])
     const wrapper = mount(SettingDialog, {
-      props: { initialConfig: makeConfig({ autoDetect: true, targetUrl: 'http://127.0.0.1:6806' }) },
+      props: {
+        initialConfig: makeConfig({
+          autoDetect: true,
+          targetUrl: 'http://127.0.0.1:6806',
+        }),
+      },
     })
     await flushPromises()
 
-    const refreshBtn = wrapper.findAll('button').find(btn => btn.text().includes('重新探测'))
+    const refreshBtn = wrapper.findAll('button').find((btn) => btn.text().includes('重新探测'))
     await refreshBtn!.trigger('click')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS)
