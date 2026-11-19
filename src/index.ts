@@ -1,5 +1,5 @@
 import type { ICommandContext, TPluginDataChangeReason } from 'siyuan'
-import { fetchSyncPost, getFrontend, Plugin, showMessage } from 'siyuan'
+import { fetchSyncPost, getFrontend, hideMessage, Plugin, showMessage } from 'siyuan'
 import PluginInfoString from '@/../plugin.json'
 import { openSettingDialog } from '@/main'
 import { isStaleTokenError, TransportService } from '@/services/transportService'
@@ -15,6 +15,9 @@ const TRANSPORT_ICON_SVG = `<symbol id="iconInstanceTransport" viewBox="0 0 170.
 </symbol>`
 
 const STORAGE_NAME = 'transport-config.json'
+
+/** 进度消息安全兜底超时：编排意外挂起时强制关闭，避免 -1 消息永久滞留 */
+const PROGRESS_SAFETY_TIMEOUT_MS = 120000
 
 let PluginInfo = {
   version: '',
@@ -326,30 +329,40 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   /**
-   * 传送编排公共流程：进度提示 → 执行（含自动重探测重试）→ 成功/失败提示 → 清理进度提示
+   * 传送编排公共流程：进度提示 → 执行（含自动重探测重试）→ 成功/失败提示 → 关闭进度提示
+   *
+   * 进度消息通过稳定的 messageId 原地更新并用 hideMessage 可靠关闭，
+   * 不再依赖 showMessage 的内部 DOM 结构；另设 120s 安全兜底。
    */
   private async runTransportFlow(options: {
     progressText: string
     successText: (finalHPath: string) => string
-    action: () => Promise<string>
+    action: (onProgress: (text: string) => void) => Promise<string>
     errorLogLabel: string
     errorMessageLabel: string
   }): Promise<void> {
     const { progressText, successText, action, errorLogLabel, errorMessageLabel } = options
-    const notifyId = showMessage(progressText, -1, 'info')
+    const progressMessageId = `transport-progress-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const showProgress = (text: string) => {
+      // 相同 messageId 的 showMessage 会原地复用更新同一消息元素
+      showMessage(text, -1, 'info', progressMessageId)
+    }
+
+    showProgress(progressText)
+    const progressSafetyTimer = setTimeout(
+      () => hideMessage(progressMessageId),
+      PROGRESS_SAFETY_TIMEOUT_MS,
+    )
 
     try {
-      const finalHPath = await this.executeWithAutoRedetect(action)
+      const finalHPath = await this.executeWithAutoRedetect(() => action(showProgress))
       showMessage(successText(finalHPath), 6000, 'info')
     } catch (err: any) {
       console.error(`${errorLogLabel}:`, err)
       showMessage(`✗ [传送门] ${errorMessageLabel}: ${err.message || err}`, 6000, 'error')
     } finally {
-      // 关闭正在传送中的 loading 提示
-      const el = document.querySelector(`[data-id="${notifyId}"]`)
-      if (el) {
-        el.remove()
-      }
+      clearTimeout(progressSafetyTimer)
+      hideMessage(progressMessageId)
     }
   }
 
@@ -383,7 +396,7 @@ export default class InstanceTransportPlugin extends Plugin {
 
     await this.runTransportFlow({
       progressText: `[传送门] 正在批量传送 ${docIds.length} 篇文档至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
-      action: () => TransportService.transportDocs(docIds, this.config),
+      action: onProgress => TransportService.transportDocs(docIds, this.config, { onProgress }),
       successText: finalHPath =>
         `✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
       errorLogLabel: '批量传送文档出错',

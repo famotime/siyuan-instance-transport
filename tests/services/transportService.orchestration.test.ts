@@ -6,7 +6,7 @@ vi.mock('siyuan', () => ({
 }))
 
 import { fetchSyncPost } from 'siyuan'
-import { TransportService } from '@/services/transportService'
+import { resetImportAttempts, TransportService } from '@/services/transportService'
 import type { TargetInstanceConfig } from '@/types/transport'
 
 /** 捕获发往目标端的 SQL 语句，供转义断言使用 */
@@ -106,6 +106,8 @@ function docRow(id: string, hpath: string, content: string) {
 beforeEach(() => {
   mockedKernelPost.mockReset()
   capturedSqlStmts.length = 0
+  // 导入尝试记录为模块级会话状态，每个用例前重置
+  resetImportAttempts()
 })
 
 afterEach(() => {
@@ -749,5 +751,211 @@ describe('TransportService SQL 参数转义', () => {
     // 移动使用 SQL 兜底返回的目标节点 ID
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
     expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: "idSql'x" })
+  })
+})
+
+describe('TransportService 传送编排幂等恢复（阶段状态机）', () => {
+  /** 可切换的 SQL 轮询结果：模拟目标端索引延迟出现 */
+  function stubWithPollRow(getPollRow: () => any | null) {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    return stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('ORDER BY updated')) {
+          const row = getPollRow()
+          return row ? kernelOk([row]) : kernelOk([])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+  }
+
+  it('上传后定位超时：重试复用已导入文档，不重复导出上传', async () => {
+    let pollRow: any = null
+    const fetchMock = stubWithPollRow(() => pollRow)
+
+    // 第一次：目标端索引迟迟未出现，轮询超时抛错（已导入，但编排未完成）
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig(), { pollTimeoutMs: 30, pollIntervalMs: 10 }),
+    ).rejects.toThrow('建立索引超时')
+
+    // 第二次（自动重探测后的重试）：索引就绪，应直接定位既有导入并完成移动
+    pollRow = docRow('new1', '/T1', 'T1')
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig(), { pollTimeoutMs: 100, pollIntervalMs: 10 })
+
+    expect(hpath).toBe('/T1')
+    // 关键断言：重试没有重新导出/上传，目标端不会产生第二篇同名文档
+    const exportCalls = mockedKernelPost.mock.calls.filter(([u]) => u === URLS.exportSY)
+    expect(exportCalls).toHaveLength(1)
+    const importCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.importSY))
+    expect(importCalls).toHaveLength(1)
+  })
+
+  it('上传结果未知（超时中止）后重试：甄别已导入则跳过上传直接定位', async () => {
+    let pollRow: any = null
+    let importSYShouldHang = true
+    const fetchMock = stubFetch((url, body, init) => {
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('ORDER BY updated')) {
+          return pollRow ? kernelOk([pollRow]) : kernelOk([])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) {
+        // 首次上传挂起直至超时中止（结果未知：请求可能已到达并完成导入）
+        return importSYShouldHang ? hangUntilAborted(init) : kernelOk(null)
+      }
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig(), { uploadTimeoutMs: 40 }),
+    ).rejects.toThrow('上传目标库超时')
+
+    // 重试：短轮询甄别命中（索引此时就绪）→ 跳过导出上传，直接定位返回
+    pollRow = docRow('new1', '/T1', 'T1')
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig(), {
+      recoverTimeoutMs: 100,
+      pollIntervalMs: 10,
+    })
+
+    expect(hpath).toBe('/T1')
+    const importCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.importSY))
+    expect(importCalls).toHaveLength(1)
+  })
+
+  it('上传明确被目标端拒绝（HTTP 错误）后重试：全新导出上传不残留旧记录', async () => {
+    let importStatus = 500
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('ORDER BY updated')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return rawJson(kernelOk(null), importStatus < 400, importStatus)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null)
+    })
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+
+    await expect(TransportService.transportDoc('doc1', 'T1', makeConfig())).rejects.toThrow('上传目标库失败: HTTP 500')
+
+    // 重试：明确拒绝意味着目标端未导入，重新导出上传（第二次恢复 200）
+    importStatus = 200
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig())
+    expect(hpath).toBe('/T1')
+    const exportCalls = mockedKernelPost.mock.calls.filter(([u]) => u === URLS.exportSY)
+    expect(exportCalls).toHaveLength(2)
+  })
+
+  it('批量全部定位失败时抛错，重试复用已导入文档完成移动', async () => {
+    let batchPollRows: boolean = false
+    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+      if (url === URLS.sql) {
+        return kernelOk([{ content: data?.stmt?.includes("'d1'") ? 'T1' : 'T2' }])
+      }
+      if (url === URLS.exportSYs) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    const fetchMock = stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk(['idA'])
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('ORDER BY updated')) {
+          return batchPollRows
+            ? kernelOk(stmt.includes("'T1'") ? [docRow('n1', '/T1', 'T1')] : [docRow('n2', '/T2', 'T2')])
+            : kernelOk([])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+
+    // 第一次：所有标题的索引均未出现 → 全部定位失败，按失败抛出
+    await expect(
+      TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }), { pollTimeoutMs: 30, pollIntervalMs: 10 }),
+    ).rejects.toThrow('全部定位失败')
+
+    // 第二次：索引就绪 → 不再重新导出上传，直接定位并批量移动
+    batchPollRows = true
+    const result = await TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }), { pollTimeoutMs: 100, pollIntervalMs: 10 })
+    expect(result).toBe('/A')
+    const exportCalls = mockedKernelPost.mock.calls.filter(([u]) => u === URLS.exportSYs)
+    expect(exportCalls).toHaveLength(1)
+    const importCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.importSY))
+    expect(importCalls).toHaveLength(1)
+    const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n1', 'n2'], toID: 'idA' })
+  })
+
+  it('批量部分标题定位失败时通过进度回调如实报告', async () => {
+    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+      if (url === URLS.sql) {
+        return kernelOk([{ content: data?.stmt?.includes("'d1'") ? 'T1' : 'T2' }])
+      }
+      if (url === URLS.exportSYs) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk(['idA'])
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('ORDER BY updated')) {
+          // T1 的索引始终未出现（部分定位失败），T2 正常
+          return stmt.includes("'T1'") ? kernelOk([]) : kernelOk([docRow('n2', '/T2', 'T2')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+    const progressTexts: string[] = []
+    const onProgress = (text: string) => progressTexts.push(text)
+
+    const result = await TransportService.transportDocs(
+      ['d1', 'd2'],
+      makeConfig({ targetPath: '/A' }),
+      { pollTimeoutMs: 30, pollIntervalMs: 10, onProgress },
+    )
+
+    expect(result).toBe('/A')
+    const warning = progressTexts.find(t => t.includes('部分文档未能移动至目标路径'))
+    expect(warning).toContain('《T1》')
   })
 })

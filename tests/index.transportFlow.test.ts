@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // 插件入口依赖 `siyuan` 宿主模块：Plugin 基类、Dialog、showMessage 等均为宿主提供
 vi.mock('siyuan', () => ({
   fetchSyncPost: vi.fn(),
-  showMessage: vi.fn(() => 123),
+  showMessage: vi.fn(() => 'transport-progress-mock'),
+  hideMessage: vi.fn(),
   getFrontend: vi.fn(() => 'desktop'),
   Plugin: class Plugin {},
   Dialog: class {
@@ -17,11 +18,13 @@ vi.mock('siyuan', () => ({
   },
 }))
 
-import { fetchSyncPost, showMessage } from 'siyuan'
+import { fetchSyncPost, hideMessage, showMessage } from 'siyuan'
 import InstanceTransportPlugin from '@/index'
+import { TransportService } from '@/services/transportService'
 import type { TargetInstanceConfig } from '@/types/transport'
 
 const mockedShow = vi.mocked(showMessage)
+const mockedHide = vi.mocked(hideMessage)
 const mockedKernelPost = vi.mocked(fetchSyncPost)
 
 const URLS = {
@@ -29,6 +32,8 @@ const URLS = {
   exportSYs: '/api/export/exportSYs',
   importSY: '/api/import/importSY',
   sql: '/api/query/sql',
+  getIDs: '/api/filetree/getIDsByHPath',
+  moveDocs: '/api/filetree/moveDocsByID',
   reloadTree: '/api/ui/reloadFiletree',
   pushMsg: '/api/notification/pushMsg',
 }
@@ -103,7 +108,7 @@ function stubSingleDocHappyPath() {
   })
 }
 
-/** 多篇 happy path 桩（源端标题按文档 ID 检索） */
+/** 多篇 happy path 桩（源端标题按文档 ID 检索；目标路径 /A 已存在） */
 function stubBatchHappyPath() {
   mockedKernelPost.mockImplementation(async (url: string, data: any) => {
     if (url === URLS.sql) {
@@ -128,7 +133,9 @@ function stubBatchHappyPath() {
       }
       return { code: 0, msg: '', data: [] }
     }
+    if (url.includes(URLS.getIDs)) return { code: 0, msg: '', data: ['idA'] }
     if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
+    if (url.includes(URLS.moveDocs)) return { code: 0, msg: '', data: null }
     if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
     if (url.includes('/tmp/export')) return zipResponse()
     return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
@@ -146,7 +153,10 @@ beforeEach(() => {
   document.body.innerHTML = ''
   window.happyDOM?.setURL('http://127.0.0.1:6806')
   mockedShow.mockClear()
+  mockedHide.mockClear()
   mockedKernelPost.mockReset()
+  // 编排幂等记录为模块级状态，每个用例前重置
+  TransportService.resetImportAttempts()
 })
 
 afterEach(() => {
@@ -167,7 +177,6 @@ describe('插件传送编排（RF-004 入口层）', () => {
   it('transportCurrentDoc：命令上下文中的文档被传送', async () => {
     const plugin = await makePlugin(makeConfig())
     stubSingleDocHappyPath()
-    document.body.innerHTML = '<div data-id="123">进度提示</div>'
 
     const context = { protyle: { block: { rootID: 'doc1' } } }
     await plugin.transportCurrentDoc(context)
@@ -177,14 +186,13 @@ describe('插件传送编排（RF-004 入口层）', () => {
     expect(successCall?.[0]).toContain('文档《T1》已成功传送至 测试实例')
     expect(successCall?.[0]).toContain('保存位置: 笔记一/T1')
     expect(successCall?.[1]).toBe(6000)
-    // 进度提示节点已被清理
-    expect(document.querySelector('[data-id="123"]')).toBeNull()
+    // 进度消息已通过 hideMessage 可靠关闭
+    expect(mockedHide).toHaveBeenCalledWith(expect.stringMatching(/^transport-progress/))
   })
 
-  it('handleTransportDoc：进度提示 → 成功提示 → 清理进度节点', async () => {
+  it('handleTransportDoc：进度提示 → 成功提示 → 关闭进度消息', async () => {
     const plugin = await makePlugin(makeConfig())
     stubSingleDocHappyPath()
-    document.body.innerHTML = '<div data-id="123">进度提示</div>'
 
     await plugin.handleTransportDoc('doc1')
 
@@ -192,30 +200,30 @@ describe('插件传送编排（RF-004 入口层）', () => {
     expect(progressCall?.[0]).toContain('[传送门] 正在传送《T1》至测试实例')
     expect(progressCall?.[0]).toContain('(笔记一)')
     expect(progressCall?.[1]).toBe(-1)
+    // 进度消息携带稳定 messageId，供原地更新与可靠关闭
+    expect(progressCall?.[3]).toMatch(/^transport-progress/)
 
     const successCall = mockedShow.mock.calls.find(([msg]) => String(msg).includes('已成功传送'))
     expect(successCall?.[1]).toBe(6000)
-    expect(document.querySelector('[data-id="123"]')).toBeNull()
+    expect(mockedHide).toHaveBeenCalledWith(expect.stringMatching(/^transport-progress/))
   })
 
-  it('handleTransportDoc：执行失败时错误提示且仍清理进度节点', async () => {
+  it('handleTransportDoc：执行失败时错误提示且仍关闭进度消息', async () => {
     const plugin = await makePlugin(makeConfig())
     mockedKernelPost.mockResolvedValue({ code: -1, msg: 'export boom', data: null })
     stubFetch(() => ({ code: 0, msg: '', data: [] }))
-    document.body.innerHTML = '<div data-id="123">进度提示</div>'
 
     await plugin.handleTransportDoc('doc1')
 
     const errorCall = mockedShow.mock.calls.find(([msg]) => String(msg).includes('传送失败'))
     expect(errorCall?.[0]).toContain('✗ [传送门] 传送失败: 导出文档失败: export boom')
     expect(errorCall?.[2]).toBe('error')
-    expect(document.querySelector('[data-id="123"]')).toBeNull()
+    expect(mockedHide).toHaveBeenCalledWith(expect.stringMatching(/^transport-progress/))
   })
 
-  it('handleTransportDocs：多篇批量成功提示包含篇数与位置', async () => {
-    const plugin = await makePlugin(makeConfig())
+  it('handleTransportDocs：多篇批量成功提示包含篇数与位置，进度消息原地更新', async () => {
+    const plugin = await makePlugin(makeConfig({ targetPath: '/A' }))
     stubBatchHappyPath()
-    document.body.innerHTML = '<div data-id="123">进度提示</div>'
 
     await plugin.handleTransportDocs(['d1', 'd2'])
 
@@ -224,8 +232,13 @@ describe('插件传送编排（RF-004 入口层）', () => {
 
     const successCall = mockedShow.mock.calls.find(([msg]) => String(msg).includes('已成功批量传送'))
     expect(successCall?.[0]).toContain('已成功批量传送 2 篇文档至 测试实例')
-    expect(successCall?.[0]).toContain('保存位置: 笔记一/')
-    expect(document.querySelector('[data-id="123"]')).toBeNull()
+    expect(successCall?.[0]).toContain('保存位置: 笔记一/A')
+    expect(mockedHide).toHaveBeenCalledWith(expect.stringMatching(/^transport-progress/))
+    // 编排过程中的进度更新复用同一 messageId（原地更新同一消息元素）
+    const progressUpdates = mockedShow.mock.calls.filter(
+      ([, timeout, , messageId]) => timeout === -1 && typeof messageId === 'string' && messageId.startsWith('transport-progress'),
+    )
+    expect(progressUpdates.length).toBeGreaterThan(1)
   })
 
   it('未完成配置时直观引导并打开设置面板，不触发传送', async () => {

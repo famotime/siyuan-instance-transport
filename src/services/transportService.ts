@@ -40,6 +40,53 @@ export interface TransportOptions {
   downloadTimeoutMs?: number
   /** 上传导入超时毫秒数，默认 60000 */
   uploadTimeoutMs?: number
+  /** 上传成功后定位新文档节点的轮询超时毫秒数，单篇默认 6000 */
+  pollTimeoutMs?: number
+  /** 轮询间隔毫秒数，默认 200 */
+  pollIntervalMs?: number
+  /** 重试时甄别上次导入结果的短轮询超时毫秒数，默认 3000 */
+  recoverTimeoutMs?: number
+  /** 批量传送进度回调（文本将原地更新到进度消息） */
+  onProgress?: (text: string) => void
+}
+
+/**
+ * 导入尝试记录（模块级会话状态，支撑重试幂等）
+ *
+ * 一次传送若在「上传 → 定位 → 移动」任一环节失败后重试，直接重新导出上传会在
+ * 目标端产生重复文档。此表按（目标地址|目标笔记本|源文档标识）记录已执行的导入
+ * 进度，使重试能够跳过已完成的阶段：
+ * - `uploading`：上传结果未知（超时/网络中断，请求可能已到达并完成导入），重试时
+ *   先短暂轮询甄别；
+ * - `uploaded`：上传已完成，重试只需用原始快照重新定位并继续移动。
+ * 仅存于内存，页面刷新即清空；跨会话的重试仍会完整重跑。
+ */
+interface ImportAttemptRecord {
+  phase: 'uploading' | 'uploaded'
+  /** title -> 导入前已存在的同名文档 ID 集合（甄别快照，跨重试保持不变） */
+  excludeIdsMap: Map<string, Set<string>>
+  /** 记录创建时间，超过 TTL 视为过期 */
+  timestamp: number
+}
+
+const IMPORT_ATTEMPT_TTL_MS = 5 * 60 * 1000
+const importAttempts = new Map<string, ImportAttemptRecord>()
+
+/**
+ * 清空导入尝试记录（供测试与需要强制全新重传的场景使用）
+ */
+export function resetImportAttempts(): void {
+  importAttempts.clear()
+}
+
+/** 取出未过期的导入尝试记录（过期记录就地清除） */
+function getFreshImportAttempt(key: string): ImportAttemptRecord | undefined {
+  const attempt = importAttempts.get(key)
+  if (attempt && Date.now() - attempt.timestamp > IMPORT_ATTEMPT_TTL_MS) {
+    importAttempts.delete(key)
+    return undefined
+  }
+  return attempt
 }
 
 /** 导出包下载默认超时（批量导出包可能较大，取宽裕值） */
@@ -584,6 +631,10 @@ async function getTargetDocHPath(
 /**
  * 传送单篇文档到目标实例
  * 返回传送的文档在目标实例中的完整人类可读路径 hpath
+ *
+ * 编排阶段：路径就绪 → 快照 → 导出 → 下载 → 上传 → 定位 → 移动 → 通知。
+ * 以"已导入"为分水岭：导入完成后的失败走恢复路径（重新定位 + 移动），
+ * 重试不会重新导出上传，避免在目标端产生重复文档。
  */
 export async function transportDoc(
   docId: string,
@@ -599,7 +650,11 @@ export async function transportDoc(
     throw new Error('未配置目标笔记本，请在插件设置中选择默认目标笔记本')
   }
 
-  // 0. 确保目标保存路径存在（若不存在自动创建层次化文档，并获取目标的 targetID 及 importToPath）
+  // 幂等键：同一（目标|笔记本|源文档）的重试复用导入进度
+  const attemptKey = `doc|${cleanUrl}|${config.targetNotebookId}|${docId}`
+  let attempt = getFreshImportAttempt(attemptKey)
+
+  // 0. 确保目标保存路径存在（幂等：已存在则直接命中）
   const targetInfo = await ensureTargetPathExists(
     cleanUrl,
     config.apiToken,
@@ -607,48 +662,103 @@ export async function transportDoc(
     config.targetPath || '/',
   )
 
-  // 导入前记录目标库中同名文档已有的 ID 集合，以便导入后精确甄别新生成的 ID
-  const existingDocIds = await fetchTargetDocIdsByTitle(
-    cleanUrl,
-    config.apiToken,
-    config.targetNotebookId,
-    docTitle,
-  )
-
-  // 1. 在当前实例触发导出为 .sy.zip
-  const exportRes = await fetchSyncPost('/api/export/exportSY', { id: docId })
-  if (exportRes.code !== 0 || !exportRes.data?.zip) {
-    throw new Error(`导出文档失败: ${exportRes.msg || '未知错误'}`)
+  // 导入前记录目标库中同名文档已有的 ID 集合，以便导入后精确甄别新生成的 ID。
+  // 重试时必须复用上次尝试的快照：重新快照会把上次导入的文档误判为存量，
+  // 导致孤儿文档永远无法被定位
+  let excludeIds: Set<string>
+  if (attempt) {
+    excludeIds = attempt.excludeIdsMap.get(docTitle) ?? new Set<string>()
+  } else {
+    excludeIds = await fetchTargetDocIdsByTitle(
+      cleanUrl,
+      config.apiToken,
+      config.targetNotebookId,
+      docTitle,
+    )
   }
 
-  // 2. 获取内核导出的临时 zip 文件的二进制流（带超时，防止挂起导致编排卡死）
-  const zipUrl = exportRes.data.zip
-  const zipBlob = await fetchBlobWithTimeout(
-    zipUrl,
-    options?.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
-    '下载导出包失败',
-  )
+  // 重试路径：先甄别上次尝试是否已在目标端完成导入
+  let importedNode: { id: string, hpath: string } | null = null
+  if (attempt) {
+    const locateTimeoutMs = attempt.phase === 'uploaded'
+      ? (options?.pollTimeoutMs ?? 6000)
+      : (options?.recoverTimeoutMs ?? 3000)
+    try {
+      importedNode = await pollImportedDocNode(
+        cleanUrl,
+        config.apiToken,
+        config.targetNotebookId,
+        docTitle,
+        new Set(excludeIds),
+        locateTimeoutMs,
+        options?.pollIntervalMs ?? 200,
+      )
+      attempt.phase = 'uploaded'
+    } catch (locateErr) {
+      if (attempt.phase === 'uploaded') {
+        // 已确认上传完成但索引迟迟不可见：保留记录交由上层重试继续定位
+        throw locateErr
+      }
+      // 上传结果未知且短轮询未命中：视为导入未发生，走全新导出上传
+    }
+  }
 
-  // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
-  const safeTitle = (docTitle || 'document').replace(/[\\/:*?"<>|]/g, '_')
-  await uploadSYToTarget(
-    cleanUrl,
-    config.apiToken,
-    zipBlob,
-    `${safeTitle}.sy.zip`,
-    config.targetNotebookId,
-    targetInfo.importToPath,
-    options?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS,
-  )
+  if (!importedNode) {
+    // 1. 在当前实例触发导出为 .sy.zip
+    const exportRes = await fetchSyncPost('/api/export/exportSY', { id: docId })
+    if (exportRes.code !== 0 || !exportRes.data?.zip) {
+      throw new Error(`导出文档失败: ${exportRes.msg || '未知错误'}`)
+    }
 
-  // 4. 轮询获取目标库真正刚导入生成的新文档节点
-  const importedNode = await pollImportedDocNode(
-    cleanUrl,
-    config.apiToken,
-    config.targetNotebookId,
-    docTitle,
-    existingDocIds,
-  )
+    // 2. 获取内核导出的临时 zip 文件的二进制流（带超时，防止挂起导致编排卡死）
+    const zipUrl = exportRes.data.zip
+    const zipBlob = await fetchBlobWithTimeout(
+      zipUrl,
+      options?.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
+      '下载导出包失败',
+    )
+
+    // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
+    // 尝试记录创建于上传前，覆盖"结果未知"的失败窗口
+    if (!attempt) {
+      attempt = {
+        phase: 'uploading',
+        excludeIdsMap: new Map([[docTitle, excludeIds]]),
+        timestamp: Date.now(),
+      }
+      importAttempts.set(attemptKey, attempt)
+    }
+    const safeTitle = (docTitle || 'document').replace(/[\\/:*?"<>|]/g, '_')
+    try {
+      await uploadSYToTarget(
+        cleanUrl,
+        config.apiToken,
+        zipBlob,
+        `${safeTitle}.sy.zip`,
+        config.targetNotebookId,
+        targetInfo.importToPath,
+        options?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS,
+      )
+    } catch (err) {
+      if (err instanceof UploadRejectedError) {
+        // 服务端明确拒绝/代理确认未送达：目标端状态未变，清除记录让重试全新开始
+        importAttempts.delete(attemptKey)
+      }
+      throw err
+    }
+    attempt.phase = 'uploaded'
+
+    // 4. 轮询获取目标库真正刚导入生成的新文档节点
+    importedNode = await pollImportedDocNode(
+      cleanUrl,
+      config.apiToken,
+      config.targetNotebookId,
+      docTitle,
+      new Set(excludeIds),
+      options?.pollTimeoutMs ?? 6000,
+      options?.pollIntervalMs ?? 200,
+    )
+  }
 
   let finalDocHPath = importedNode.hpath
 
@@ -670,11 +780,17 @@ export async function transportDoc(
 
   // 5. 联动优化：重载目标端文件树与界面，并推送包含准确保存路径的通知
   await notifyAndReload(cleanUrl, config, docTitle, finalDocHPath)
+  // 编排全部完成，清除尝试记录
+  importAttempts.delete(attemptKey)
   return finalDocHPath
 }
 
 /**
  * 批量传送多篇文档到目标实例
+ *
+ * 与单篇编排共享阶段状态机：importSY 导入整包 zip 为原子操作（全部导入或全部
+ * 未导入），重试甄别只需并行探测任一标题即可判定导入是否发生。部分标题定位
+ * 失败时通过进度回调如实报告，全部定位失败且目标非根时按失败抛出。
  */
 export async function transportDocs(
   docIds: string[],
@@ -684,10 +800,10 @@ export async function transportDocs(
   if (!docIds.length) return '/'
   if (docIds.length === 1) {
     const sqlRes = await fetchSyncPost('/api/query/sql', {
-      stmt: `SELECT content FROM blocks WHERE id = '${docIds[0]}' LIMIT 1`,
+      stmt: `SELECT content FROM blocks WHERE id = '${escapeSqlLiteral(docIds[0])}' LIMIT 1`,
     })
     const docTitle = sqlRes.data?.[0]?.content || `文档_${docIds[0]}`
-    return transportDoc(docIds[0], docTitle, config)
+    return transportDoc(docIds[0], docTitle, config, options)
   }
 
   const cleanUrl = cleanBaseUrl(config.targetUrl)
@@ -698,7 +814,10 @@ export async function transportDocs(
     throw new Error('未配置目标笔记本，请在插件设置中选择默认目标笔记本')
   }
 
-  // 0. 确保目标保存路径存在（若不存在自动创建层次化文档，并获取目标的 targetID 及 importToPath）
+  const attemptKey = `batch|${cleanUrl}|${config.targetNotebookId}|${[...docIds].sort().join(',')}`
+  let attempt = getFreshImportAttempt(attemptKey)
+
+  // 0. 确保目标保存路径存在（幂等：已存在则直接命中）
   const targetInfo = await ensureTargetPathExists(
     cleanUrl,
     config.apiToken,
@@ -719,52 +838,102 @@ export async function transportDocs(
     }
   }
 
-  // 记录目标端在导入前已存在的同名文档 ID 集合
-  const existingIdsMap = new Map<string, Set<string>>()
-  for (const title of docTitles) {
-    if (title && !existingIdsMap.has(title)) {
-      const ids = await fetchTargetDocIdsByTitle(
-        cleanUrl,
-        config.apiToken,
-        config.targetNotebookId,
-        title,
-      )
-      existingIdsMap.set(title, ids)
+  // 记录目标端在导入前已存在的同名文档 ID 集合（重试时复用上次尝试的快照）
+  const existingIdsMap = attempt?.excludeIdsMap ?? new Map<string, Set<string>>()
+  if (!attempt) {
+    for (const title of docTitles) {
+      if (title && !existingIdsMap.has(title)) {
+        const ids = await fetchTargetDocIdsByTitle(
+          cleanUrl,
+          config.apiToken,
+          config.targetNotebookId,
+          title,
+        )
+        existingIdsMap.set(title, ids)
+      }
     }
   }
 
-  // 1. 在当前实例触发批量导出
-  const exportRes = await fetchSyncPost('/api/export/exportSYs', { ids: docIds })
-  if (exportRes.code !== 0 || !exportRes.data?.zip) {
-    throw new Error(`批量导出文档失败: ${exportRes.msg || '未知错误'}`)
+  // 重试甄别：importSY 导入整包为原子操作，任一标题探测命中即判定导入已发生
+  let needImport = true
+  if (attempt) {
+    if (attempt.phase === 'uploaded') {
+      needImport = false
+    } else {
+      options?.onProgress?.('[传送门] 正在甄别上次批量导入结果...')
+      const probeTitles = [...existingIdsMap.keys()]
+      const probes = await Promise.allSettled(probeTitles.map(title =>
+        pollImportedDocNode(
+          cleanUrl,
+          config.apiToken,
+          config.targetNotebookId,
+          title,
+          new Set(existingIdsMap.get(title) || []),
+          options?.recoverTimeoutMs ?? 3000,
+          options?.pollIntervalMs ?? 200,
+        ),
+      ))
+      if (probes.some(p => p.status === 'fulfilled')) {
+        attempt.phase = 'uploaded'
+        needImport = false
+      } else {
+        // 上传结果未知且全部未命中：视为导入未发生，清空旧记录全新重传
+        importAttempts.delete(attemptKey)
+        attempt = undefined
+      }
+    }
   }
 
-  // 2. 获取内核导出的临时 zip 文件的二进制流（带超时，防止挂起导致编排卡死）
-  const zipUrl = exportRes.data.zip
-  const zipBlob = await fetchBlobWithTimeout(
-    zipUrl,
-    options?.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
-    '下载批量导出包失败',
-  )
+  if (needImport) {
+    // 1. 在当前实例触发批量导出
+    const exportRes = await fetchSyncPost('/api/export/exportSYs', { ids: docIds })
+    if (exportRes.code !== 0 || !exportRes.data?.zip) {
+      throw new Error(`批量导出文档失败: ${exportRes.msg || '未知错误'}`)
+    }
 
-  // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
-  await uploadSYToTarget(
-    cleanUrl,
-    config.apiToken,
-    zipBlob,
-    `batch_docs_${Date.now()}.sy.zip`,
-    config.targetNotebookId,
-    targetInfo.importToPath,
-    options?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS,
-  )
+    // 2. 获取内核导出的临时 zip 文件的二进制流（带超时，防止挂起导致编排卡死）
+    const zipUrl = exportRes.data.zip
+    const zipBlob = await fetchBlobWithTimeout(
+      zipUrl,
+      options?.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
+      '下载批量导出包失败',
+    )
+
+    // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
+    if (!attempt) {
+      attempt = { phase: 'uploading', excludeIdsMap: existingIdsMap, timestamp: Date.now() }
+      importAttempts.set(attemptKey, attempt)
+    }
+    try {
+      await uploadSYToTarget(
+        cleanUrl,
+        config.apiToken,
+        zipBlob,
+        `batch_docs_${Date.now()}.sy.zip`,
+        config.targetNotebookId,
+        targetInfo.importToPath,
+        options?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS,
+      )
+    } catch (err) {
+      if (err instanceof UploadRejectedError) {
+        importAttempts.delete(attemptKey)
+      }
+      throw err
+    }
+    attempt.phase = 'uploaded'
+  }
 
   // 4. 若目标保存位置不是根节点，解析目标端真正新生成的所有文档 ID 并批量移动
   if (targetInfo.targetID && targetInfo.targetID !== config.targetNotebookId) {
     const targetDocIdsToMove: string[] = []
+    const pollFailures: string[] = []
+    const validTitles = docTitles.filter(Boolean)
+    let locatedCount = 0
 
-    for (const title of docTitles) {
-      if (!title) continue
-      const excludeIds = existingIdsMap.get(title) || new Set<string>()
+    for (const title of validTitles) {
+      // 每轮定位使用快照的独立副本：本轮发现的 ID 只在本轮甄别中排除（同名文档去重），
+      // 不得回写共享快照，否则失败重试会把已导入文档误判为存量
+      const excludeIds = new Set(existingIdsMap.get(title) || [])
       try {
         const node = await pollImportedDocNode(
           cleanUrl,
@@ -772,18 +941,37 @@ export async function transportDocs(
           config.targetNotebookId,
           title,
           excludeIds,
-          4000,
+          options?.pollTimeoutMs ?? 4000,
+          options?.pollIntervalMs ?? 200,
         )
-        targetDocIdsToMove.push(node.id)
+        locatedCount += 1
+        // 已处于目标路径下的（重试前已移动成功）不再重复移动
+        if (targetInfo.hpath === '/' || !node.hpath.startsWith(targetInfo.hpath + '/')) {
+          targetDocIdsToMove.push(node.id)
+        }
         // 记录已找到的 ID，防止批量中有同名文档时重复匹配
         excludeIds.add(node.id)
       } catch (e) {
+        pollFailures.push(title)
         console.warn(`批量传送解析目标文档 [${title}] 失败:`, e)
       }
+      options?.onProgress?.(`[传送门] 正在定位目标文档 (${locatedCount}/${validTitles.length})...`)
     }
 
     if (targetDocIdsToMove.length > 0) {
       await moveDocsByID(cleanUrl, config.apiToken, targetDocIdsToMove, targetInfo.targetID)
+    }
+
+    if (pollFailures.length > 0) {
+      const failedDesc = pollFailures.map(t => `《${t}》`).join('、')
+      if (pollFailures.length === validTitles.length) {
+        // 全部定位失败：文档滞留在目标笔记本根目录，保留记录交由重试重新定位
+        throw new Error(`批量传送的文档全部定位失败（${failedDesc}），文档可能仍位于目标笔记本根目录，请稍后重试`)
+      }
+      // 部分定位失败：如实告知，不静默吞掉
+      const warning = `[传送门] 部分文档未能移动至目标路径：${failedDesc}，已保留在目标笔记本根目录`
+      options?.onProgress?.(warning)
+      console.warn(`批量传送部分文档未移动至目标路径: ${pollFailures.join('、')}`)
     }
   }
 
@@ -792,6 +980,8 @@ export async function transportDocs(
 
   // 5. 联动优化：重载目标端文件树并推送消息提示
   await notifyAndReload(cleanUrl, config, titleDesc, finalLocation)
+  // 编排全部完成，清除尝试记录
+  importAttempts.delete(attemptKey)
   return finalLocation
 }
 
@@ -828,6 +1018,7 @@ async function notifyAndReload(
  */
 export class TransportService {
   public static readonly escapeSqlLiteral = escapeSqlLiteral
+  public static readonly resetImportAttempts = resetImportAttempts
   public static readonly cleanBaseUrl = cleanBaseUrl
   public static readonly isMixedContent = isMixedContent
   public static readonly postToTarget = postToTarget
