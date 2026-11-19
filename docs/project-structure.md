@@ -1,6 +1,6 @@
 # 项目结构
 
-> 最后更新：2026-11-20（状态机修复轮 + 遗留项改进：discovery 专项测试、设置面板子组件拆分、kernel.ts 移除后刷新）
+> 最后更新：2026-11-20（状态机修复轮 + 遗留项改进 + 模板遗留清理轮：删除零引用的 SiyuanTheme 组件/全局类型声明/空 index.scss，清理依赖与配置残留，修复清 Token 重试空列表误报，新增 lint 脚本并清零 lint 错误）
 >
 > 本文档描述「传送门（siyuan-instance-transport）」插件的模块结构与职责映射。
 > 重构过程与决策记录见 [refactor-plan.md](./refactor-plan.md)，状态机分析与修复跟踪见 [state-machine-analysis.md](./state-machine-analysis.md)。
@@ -23,20 +23,20 @@ siyuan-instance-transport/
 
 | 文件 | 行数 | 职责 | 关键导出 |
 | --- | --- | --- | --- |
-| `src/index.ts` | 451 | 插件入口：SVG 图标注册、doctree/editor/breadcrumb 菜单事件、快捷键命令与顶栏入口、配置加载/保存（`loadPluginConfig` 带 revision 仲裁 / `savePluginConfig` 先落盘后更新内存）、自动重探测重试（`executeWithAutoRedetect`/`redetectAndUpdateTarget`，切换目标显式提示）、传送编排公共流程（`runTransportFlow`：稳定 messageId 进度原地更新 + `hideMessage` 关闭 + 120s 安全兜底） | `InstanceTransportPlugin`（default） |
-| `src/main.ts` | 75 | 设置弹窗生命周期：`openSettingDialog` 创建/复用 Dialog + Vue app 挂载卸载；模块级插件单例 | `openSettingDialog`、`setPlugin`、`getPlugin` |
-| `src/components/SettingDialog.vue` | 661 | 设置面板 UI：实例名/Token/目标路径表单、连接测试（含残留 Token 401 容错重试）、探测编排状态与自动保存治理（300ms 防抖 + 卸载 flush、`isUnmounted` 卸载续体守卫、笔记本未匹配保留原选择并提示）；探测状态栏与多实例列表已拆分为子组件 | default 组件 |
-| `src/components/setting/DiscoveryStatusBar.vue` | 135 | 探测状态展示子组件：状态文案（探测中/当前目标/已选定/已发现数量）+ 重新探测按钮（props 下行，`refresh` 事件上行） | default 组件 |
-| `src/components/setting/InstanceList.vue` | 136 | 多实例候选选择子组件：实例列表（本机/局域网/版本/需 Token 徽标）+ 选中态（纯展示，`select` 事件上行） | default 组件 |
-| `src/services/targetClient.ts` | 175 | **目标实例 HTTP 传输层**：直连 fetch 优先、Mixed Content（HTTPS→HTTP）自动走思源内核 forwardProxy、CORS 失败无缝降级代理、鉴权头构造、外部 signal 中止监听用后移除 | `postToTarget`、`cleanBaseUrl`、`createHeaders`、`isMixedContent`、`STALE_TOKEN_HINT`、`isStaleTokenError` |
-| `src/services/discovery.ts` | 359 | **实例自动探测**：梯级 1 本机端口（系统 port.json 动态端口 + 固定端口 + 历史端口）、梯级 2 局域网网段分批扫描，严格排除自身并按 Host:Port 去重 | `autoDiscoverInstances`、`autoDiscoverInstance`、`checkIsSiyuanInstance`、`isCurrentInstance`、`getLocalSiyuanPortsFromSystem` |
-| `src/services/transportService.ts` | 1047 | **传送编排（阶段状态机）**：目标路径确保存在（`ensureTargetPathExists`，createDocWithMd 失败重查 TOCTOU 兜底）、.sy.zip 导出→超时下载→上传（Mixed Content 代理 + CORS 降级 + 结果未知不重发）→轮询定位→`moveDocsByID` 精确移动→目标端联动；以"已导入"为分水岭的模块级导入尝试记录（`resetImportAttempts`）支撑重试幂等；批量部分失败如实报告与 `onProgress` 进度回调（`TransportOptions`）；笔记本拉取（`fetchTargetNotebooks`，status 0 映射连接性文案）；并导出 `TransportService` 兼容门面类 | `transportDoc`、`transportDocs`、`ensureTargetPathExists`、`moveDocsByID`、`fetchTargetNotebooks`、`normalizePath`、`TransportOptions`、`resetImportAttempts`、`TransportService`（兼容门面） |
-| `src/utils/activeDoc.ts` | 97 | 活动文档 ID 解析：命令上下文优先，其次按候选选择器优先级扫描 DOM（protyle 对象绑定 / 标题节点 / 背景图 / content / data-doc-id / 面包屑兜底） | `resolveActiveDocId`、`resolveActiveDocIdFromDom`、`extractRootIdFromElement` |
+| `src/index.ts` | 499 | 插件入口：SVG 图标注册、doctree/editor/breadcrumb 菜单事件、快捷键命令与顶栏入口、配置加载/保存（`loadPluginConfig` 带 revision 仲裁 / `savePluginConfig` 先落盘后更新内存）、自动重探测重试（`executeWithAutoRedetect`/`redetectAndUpdateTarget`，切换目标显式提示）、传送编排公共流程（`runTransportFlow`：稳定 messageId 进度原地更新 + `hideMessage` 关闭 + 120s 安全兜底） | `InstanceTransportPlugin`（default） |
+| `src/main.ts` | 79 | 设置弹窗生命周期：`openSettingDialog` 创建/复用 Dialog + Vue app 挂载卸载；模块级插件单例 | `openSettingDialog`、`setPlugin`、`getPlugin` |
+| `src/components/SettingDialog.vue` | 687 | 设置面板 UI：实例名/Token/目标路径表单、连接测试（含残留 Token 401 容错重试，重试成功但无笔记本时如实提示）、探测编排状态与自动保存治理（300ms 防抖 + 卸载 flush、`isUnmounted` 卸载续体守卫、笔记本未匹配保留原选择并提示）；探测状态栏与多实例列表已拆分为子组件 | default 组件 |
+| `src/components/setting/DiscoveryStatusBar.vue` | 153 | 探测状态展示子组件：状态文案（探测中/当前目标/已选定/已发现数量）+ 重新探测按钮（props 下行，`refresh` 事件上行） | default 组件 |
+| `src/components/setting/InstanceList.vue` | 145 | 多实例候选选择子组件：实例列表（本机/局域网/版本/需 Token 徽标）+ 选中态（纯展示，`select` 事件上行） | default 组件 |
+| `src/services/targetClient.ts` | 178 | **目标实例 HTTP 传输层**：直连 fetch 优先、Mixed Content（HTTPS→HTTP）自动走思源内核 forwardProxy、CORS 失败无缝降级代理、鉴权头构造、外部 signal 中止监听用后移除 | `postToTarget`、`cleanBaseUrl`、`createHeaders`、`isMixedContent`、`STALE_TOKEN_HINT`、`isStaleTokenError` |
+| `src/services/discovery.ts` | 364 | **实例自动探测**：梯级 1 本机端口（系统 port.json 动态端口 + 固定端口 + 历史端口）、梯级 2 局域网网段分批扫描，严格排除自身并按 Host:Port 去重 | `autoDiscoverInstances`、`autoDiscoverInstance`、`checkIsSiyuanInstance`、`isCurrentInstance`、`getLocalSiyuanPortsFromSystem` |
+| `src/services/transportService.ts` | 1104 | **传送编排（阶段状态机）**：目标路径确保存在（`ensureTargetPathExists`，createDocWithMd 失败重查 TOCTOU 兜底）、.sy.zip 导出→超时下载→上传（Mixed Content 代理 + CORS 降级 + 结果未知不重发）→轮询定位→`moveDocsByID` 精确移动→目标端联动；以"已导入"为分水岭的模块级导入尝试记录（`resetImportAttempts`）支撑重试幂等；批量部分失败如实报告与 `onProgress` 进度回调（`TransportOptions`）；笔记本拉取（`fetchTargetNotebooks`，status 0 映射连接性文案）；并导出 `TransportService` 兼容门面类 | `transportDoc`、`transportDocs`、`ensureTargetPathExists`、`moveDocsByID`、`fetchTargetNotebooks`、`normalizePath`、`TransportOptions`、`resetImportAttempts`、`TransportService`（兼容门面） |
+| `src/utils/activeDoc.ts` | 139 | 活动文档 ID 解析：命令上下文优先，其次按候选选择器优先级扫描 DOM（protyle 对象绑定 / 标题节点 / 背景图 / content / data-doc-id / 面包屑兜底） | `resolveActiveDocId`、`resolveActiveDocIdFromDom`、`extractRootIdFromElement` |
 | `src/utils/sql.ts` | 10 | SQL 字面量转义（`'` → `''`）：目标端 `/api/query/sql` 不支持参数化查询，所有拼接值必须经过转义 | `escapeSqlLiteral` |
-| `src/types/transport.ts` | 72 | 领域类型：`TargetInstanceConfig`（含跨设备同步仲裁用的 `revision`）、`TargetNotebook`、`TargetPathInfo`、`DiscoveredInstance`、`DEFAULT_CONFIG` | 类型与默认配置 |
-| `src/types/api.d.ts`、`src/types/index.d.ts` | — | 思源内核 API 全局类型声明（模板自带） | 全局类型 |
-| `src/i18n/*.json` | — | 插件文案资源（en_US / zh_CN，随构建复制到 dist） | — |
-| `src/index.scss` | — | 全局样式（随构建产出 index.css） | — |
+| `src/types/transport.ts` | 71 | 领域类型：`TargetInstanceConfig`（含跨设备同步仲裁用的 `revision`）、`TargetNotebook`、`TargetPathInfo`、`DiscoveredInstance`、`DEFAULT_CONFIG` | 类型与默认配置 |
+| `src/i18n/*.json` | — | 插件文案资源（en_US / zh_CN，随构建复制到 dist；当前代码未使用 `this.i18n`，UI 文案为硬编码中文，i18n 接入与否曾评审决策维持现状） | — |
+
+> 模板遗留清理（2026-11-20）：已删除零引用的 `src/components/SiyuanTheme/`（6 个模板组件）、`src/types/api.d.ts`/`src/types/index.d.ts`（模板全局类型声明）与空的 `src/index.scss`；依赖与配置同步去重（见各配置文件）。
 
 ### 2.1 分层依赖关系
 
@@ -73,9 +73,9 @@ index.ts（编排入口）
 | `tests/services/discovery.test.ts` | 28 | 实例探测模块：`checkIsSiyuanInstance`（版本/needToken 二段甄别/情况 2/非思源服务）、`isCurrentInstance`（回环等价/端口归一化/外部域名）、`getLocalSiyuanPortsFromSystem`（window.require 桩：存活/退出进程过滤、无效端口、去重、缺失与非法文件）、`autoDiscoverInstances`（preferred 优先/自身排除/onFound/协议优先与降级顺序/网段兜底扫描/中止语义/外部域名不盲扫） |
 | `tests/utils/sql.test.ts` | 3 | `escapeSqlLiteral` 单引号成对转义/原样返回/空值归一化 |
 | `tests/index.transportFlow.test.ts` | 15 | 插件入口编排：进度消息 messageId 原地更新与 `hideMessage` 关闭、成功/失败提示时序、未配置引导、命令上下文传送、低置信度兜底确认流程（SM-18）、配置治理（savePluginConfig 落盘顺序/revision 仲裁）与自动重探测切换提示 |
-| `tests/components/SettingDialog.test.ts` | 10 | 设置面板连接测试：名称同步/未匹配保留原选择并提示/空列表/残留 Token 自动清除重试/失败保留 Token、自动保存防抖与卸载 flush、卸载后探测续体终止（@vue/test-utils 挂载，fake timers 仅替换 setTimeout/clearTimeout） |
+| `tests/components/SettingDialog.test.ts` | 11 | 设置面板连接测试：名称同步/未匹配保留原选择并提示/空列表/残留 Token 自动清除重试（含重试成功但无笔记本的如实提示）/失败保留 Token、自动保存防抖与卸载 flush、卸载后探测续体终止（@vue/test-utils 挂载，fake timers 仅替换 setTimeout/clearTimeout） |
 
-运行方式：`pnpm test`（单次）/ `pnpm test:watch`（监视模式）。当前共 **137 用例**。
+运行方式：`pnpm test`（单次）/ `pnpm test:watch`（监视模式）。当前共 **138 用例**。
 
 ## 4. 构建与脚本
 
@@ -83,6 +83,7 @@ index.ts（编排入口）
 | --- | --- |
 | `pnpm dev` | 监视构建，输出到 `VITE_SIYUAN_WORKSPACE_PATH` 指定的思源工作区插件目录并触发 livereload |
 | `pnpm build` | 生产构建到 `dist/` + zip 打包 + `verify-package.mjs` 产物校验 |
+| `pnpm lint` | ESLint 检查（src / tests / scripts / 构建配置，应保持 0 error） |
 | `pnpm typecheck` | TypeScript 类型检查（`tsc --noEmit`） |
 | `pnpm test` / `pnpm test:watch` | Vitest 测试套件 |
 | `pnpm release:*` | 发版流水线（patch/minor/major/changelog，见 `release.js`） |
