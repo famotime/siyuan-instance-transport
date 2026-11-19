@@ -1,13 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TargetInstanceConfig } from '@/types/transport'
+
+import { fetchSyncPost } from 'siyuan'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+import {
+  resetImportAttempts,
+  TransportService,
+} from '@/services/transportService'
 
 // `siyuan` 包在测试环境不可用（纯类型包），mock 内核侧 fetchSyncPost
 vi.mock('siyuan', () => ({
   fetchSyncPost: vi.fn(),
 }))
-
-import { fetchSyncPost } from 'siyuan'
-import { resetImportAttempts, TransportService } from '@/services/transportService'
-import type { TargetInstanceConfig } from '@/types/transport'
 
 /** 捕获发往目标端的 SQL 语句，供转义断言使用 */
 const capturedSqlStmts: string[] = []
@@ -46,7 +56,11 @@ function makeConfig(overrides: Partial<TargetInstanceConfig> = {}): TargetInstan
 
 /** siyuan 内核 JSON 响应构造器 */
 function kernelOk(data: any, code = 0, msg = '') {
-  return { code, msg, data }
+  return {
+    code,
+    msg,
+    data,
+  }
 }
 
 type ApiHandler = (url: string, body: any, init?: any) => any
@@ -83,7 +97,11 @@ function stubFetch(handler: ApiHandler) {
     if (result && typeof result === 'object' && 'ok' in result) {
       return result
     }
-    return { ok: true, status: 200, json: async () => result }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => result,
+    }
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -91,16 +109,29 @@ function stubFetch(handler: ApiHandler) {
 
 /** 原生 Response 形式的原始响应（含 ok/status/json） */
 function rawJson(body: any, ok = true, status = 200, statusText = '') {
-  return { ok, status, statusText, json: async () => body }
+  return {
+    ok,
+    status,
+    statusText,
+    json: async () => body,
+  }
 }
 
 function zipResponse() {
-  return { ok: true, status: 200, blob: async () => new Blob(['fake-zip-bytes']) }
+  return {
+    ok: true,
+    status: 200,
+    blob: async () => new Blob(['fake-zip-bytes']),
+  }
 }
 
 /** 拼装一条目标端 SQL 行 */
 function docRow(id: string, hpath: string, content: string) {
-  return { id, hpath, content }
+  return {
+    id,
+    hpath,
+    content,
+  }
 }
 
 beforeEach(() => {
@@ -114,7 +145,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('TransportService.postToTarget（传输层）', () => {
+describe('transportService.postToTarget（传输层）', () => {
   it('直连 fetch：JSON 成功响应', async () => {
     const fetchMock = stubFetch(() => kernelOk({ notebooks: [] }))
     const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/notebook/lsNotebooks', {})
@@ -145,7 +176,7 @@ describe('TransportService.postToTarget（传输层）', () => {
     expect(res.data).toBeNull()
   })
 
-  it('HTTP 非 2xx：ok=false 且透传状态码', async () => {
+  it('hTTP 非 2xx：ok=false 且透传状态码', async () => {
     stubFetch(() => rawJson(kernelOk(null, -1, 'err'), false, 500))
     const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
 
@@ -164,7 +195,10 @@ describe('TransportService.postToTarget（传输层）', () => {
   })
 
   it('直连 fetch 抛错时自动降级思源内核代理', async () => {
-    mockedKernelPost.mockResolvedValue(kernelOk({ status: 200, body: JSON.stringify(kernelOk('3.1.0')) }))
+    mockedKernelPost.mockResolvedValue(kernelOk({
+      status: 200,
+      body: JSON.stringify(kernelOk('3.1.0')),
+    }))
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new TypeError('fetch failed: network blocked')
     }))
@@ -176,12 +210,18 @@ describe('TransportService.postToTarget（传输层）', () => {
     expect(res.data).toEqual(kernelOk('3.1.0'))
     expect(mockedKernelPost).toHaveBeenCalledWith(
       URLS.forwardProxy,
-      expect.objectContaining({ url: 'http://127.0.0.1:6806/api/system/version', method: 'POST' }),
+      expect.objectContaining({
+        url: 'http://127.0.0.1:6806/api/system/version',
+        method: 'POST',
+      }),
     )
   })
 
   it('内核代理返回对象 body 时不再二次 JSON.parse', async () => {
-    mockedKernelPost.mockResolvedValue(kernelOk({ status: 200, body: kernelOk({ v: 1 }) }))
+    mockedKernelPost.mockResolvedValue(kernelOk({
+      status: 200,
+      body: kernelOk({ v: 1 }),
+    }))
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new TypeError('fetch failed')
     }))
@@ -197,7 +237,11 @@ describe('TransportService.postToTarget（传输层）', () => {
     }))
 
     const res = await TransportService.postToTarget('http://127.0.0.1:6806', '/api/system/version', {})
-    expect(res).toEqual({ ok: false, status: 0, data: null })
+    expect(res).toEqual({
+      ok: false,
+      status: 0,
+      data: null,
+    })
   })
 
   it('传入外部 signal 时监听器用后移除，不随调用堆积', async () => {
@@ -217,25 +261,39 @@ describe('TransportService.postToTarget（传输层）', () => {
   })
 })
 
-describe('TransportService.fetchTargetNotebooks', () => {
+describe('transportService.fetchTargetNotebooks', () => {
   it('成功拉取并过滤已关闭笔记本', async () => {
     stubFetch(() => kernelOk({
       notebooks: [
-        { id: 'a', name: '打开的', icon: 'icon', closed: false },
-        { id: 'b', name: '关闭的', closed: true },
+        {
+          id: 'a',
+          name: '打开的',
+          icon: 'icon',
+          closed: false,
+        },
+        {
+          id: 'b',
+          name: '关闭的',
+          closed: true,
+        },
       ],
     }))
 
     const list = await TransportService.fetchTargetNotebooks('http://127.0.0.1:6806')
     expect(list).toHaveLength(1)
-    expect(list[0]).toEqual({ id: 'a', name: '打开的', icon: 'icon', closed: false })
+    expect(list[0]).toEqual({
+      id: 'a',
+      name: '打开的',
+      icon: 'icon',
+      closed: false,
+    })
   })
 
   it('空地址直接抛错', async () => {
     await expect(TransportService.fetchTargetNotebooks('')).rejects.toThrow('目标实例服务地址不能为空')
   })
 
-  it('HTTP 401 且本机无 Token 重试可访问时，提示清空 Token', async () => {
+  it('hTTP 401 且本机无 Token 重试可访问时，提示清空 Token', async () => {
     stubFetch((url, _body, init) => {
       if (init?.headers?.Authorization) {
         return rawJson(kernelOk(null, -1, 'auth failed'), false, 401)
@@ -248,7 +306,7 @@ describe('TransportService.fetchTargetNotebooks', () => {
     ).rejects.toThrow('请清空 API Token')
   })
 
-  it('HTTP 401 重试仍失败时，抛标准鉴权失败错误', async () => {
+  it('hTTP 401 重试仍失败时，抛标准鉴权失败错误', async () => {
     stubFetch(() => rawJson(kernelOk(null, -1, 'auth failed'), false, 401))
 
     await expect(
@@ -274,7 +332,7 @@ describe('TransportService.fetchTargetNotebooks', () => {
   })
 })
 
-describe('TransportService.transportDoc（单篇编排）', () => {
+describe('transportService.transportDoc（单篇编排）', () => {
   /** 单篇 happy path 的公共桩装配：根路径、无同名旧文档、导入产生 new1 */
   function stubHappyPath() {
     mockedKernelPost.mockImplementation(async (url: string) => {
@@ -306,19 +364,22 @@ describe('TransportService.transportDoc（单篇编排）', () => {
     expect(hpath).toBe('/T1')
     expect(mockedKernelPost).toHaveBeenCalledWith(URLS.exportSY, { id: 'doc1' })
     const calledUrls = fetchMock.mock.calls.map(([u]) => String(u))
-    expect(calledUrls.some(u => u.includes(URLS.importSY))).toBe(true)
-    expect(calledUrls.some(u => u.includes(URLS.reloadTree))).toBe(true)
-    expect(calledUrls.some(u => u.includes(URLS.pushMsg))).toBe(true)
+    expect(calledUrls.some((u) => u.includes(URLS.importSY))).toBe(true)
+    expect(calledUrls.some((u) => u.includes(URLS.reloadTree))).toBe(true)
+    expect(calledUrls.some((u) => u.includes(URLS.pushMsg))).toBe(true)
   })
 
   it('autoReloadTree/remoteNotify 关闭时不发起联动请求', async () => {
     stubHappyPath()
     const fetchMock = vi.mocked(globalThis.fetch)
-    await TransportService.transportDoc('doc1', 'T1', makeConfig({ autoReloadTree: false, remoteNotify: false }))
+    await TransportService.transportDoc('doc1', 'T1', makeConfig({
+      autoReloadTree: false,
+      remoteNotify: false,
+    }))
 
     const calledUrls = fetchMock.mock.calls.map(([u]) => String(u))
-    expect(calledUrls.some(u => u.includes(URLS.reloadTree))).toBe(false)
-    expect(calledUrls.some(u => u.includes(URLS.pushMsg))).toBe(false)
+    expect(calledUrls.some((u) => u.includes(URLS.reloadTree))).toBe(false)
+    expect(calledUrls.some((u) => u.includes(URLS.pushMsg))).toBe(false)
   })
 
   it('未配置目标地址时抛引导错误且不发起任何请求', async () => {
@@ -379,7 +440,10 @@ describe('TransportService.transportDoc（单篇编排）', () => {
         return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
       }
       if (url === URLS.forwardProxy) {
-        return kernelOk({ status: 200, body: JSON.stringify(kernelOk(null)) })
+        return kernelOk({
+          status: 200,
+          body: JSON.stringify(kernelOk(null)),
+        })
       }
       return kernelOk(null, -1, `unexpected kernel call: ${url}`)
     })
@@ -486,7 +550,10 @@ describe('TransportService.transportDoc（单篇编排）', () => {
     })
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
     expect(moveCalls).toHaveLength(1)
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: 'idB' })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['new1'],
+      toID: 'idB',
+    })
   })
 
   it('目标路径已存在时不再重复创建，且移动到已有节点', async () => {
@@ -517,11 +584,14 @@ describe('TransportService.transportDoc（单篇编排）', () => {
     expect(hpath).toBe('/A/T1')
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))).toHaveLength(0)
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: 'idA' })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['new1'],
+      toID: 'idA',
+    })
   })
 })
 
-describe('TransportService.transportDocs（批量编排）', () => {
+describe('transportService.transportDocs（批量编排）', () => {
   it('空数组直接返回根路径，不发起导出', async () => {
     mockedKernelPost.mockResolvedValue(kernelOk(null))
     const result = await TransportService.transportDocs([], makeConfig())
@@ -591,9 +661,9 @@ describe('TransportService.transportDocs（批量编排）', () => {
     expect(result).toBe('/')
     expect(mockedKernelPost).toHaveBeenCalledWith(URLS.exportSYs, { ids: ['d1', 'd2'] })
     const calledUrls = fetchMock.mock.calls.map(([u]) => String(u))
-    expect(calledUrls.filter(u => u.includes(URLS.importSY))).toHaveLength(1)
-    expect(calledUrls.some(u => u.includes(URLS.moveDocs))).toBe(false)
-    expect(calledUrls.some(u => u.includes(URLS.reloadTree))).toBe(true)
+    expect(calledUrls.filter((u) => u.includes(URLS.importSY))).toHaveLength(1)
+    expect(calledUrls.some((u) => u.includes(URLS.moveDocs))).toBe(false)
+    expect(calledUrls.some((u) => u.includes(URLS.reloadTree))).toBe(true)
   })
 
   it('多篇非根路径：解析各标题新节点并批量移动', async () => {
@@ -629,7 +699,10 @@ describe('TransportService.transportDocs（批量编排）', () => {
     expect(result).toBe('/A')
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
     expect(moveCalls).toHaveLength(1)
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n1', 'n2'], toID: 'idA' })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['n1', 'n2'],
+      toID: 'idA',
+    })
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))).toHaveLength(0)
   })
 
@@ -665,11 +738,14 @@ describe('TransportService.transportDocs（批量编排）', () => {
 
     expect(result).toBe('/A')
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n2'], toID: 'idA' })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['n2'],
+      toID: 'idA',
+    })
   })
 })
 
-describe('TransportService SQL 参数转义', () => {
+describe('transportService SQL 参数转义', () => {
   it('文档标题含单引号时，快照与轮询语句均做转义', async () => {
     mockedKernelPost.mockImplementation(async (url: string) => {
       if (url === URLS.exportSY) {
@@ -697,9 +773,9 @@ describe('TransportService SQL 参数转义', () => {
 
     expect(hpath).toBe(`/${quotedTitle}`)
     // 存量同名快照与轮询语句都使用转义后的字面量，而不是原始单引号
-    const escapedCount = capturedSqlStmts.filter(stmt => stmt.includes("O''Brien")).length
+    const escapedCount = capturedSqlStmts.filter((stmt) => stmt.includes("O''Brien")).length
     expect(escapedCount).toBeGreaterThanOrEqual(2)
-    expect(capturedSqlStmts.some(stmt => stmt.includes("content='O'Brien'"))).toBe(false)
+    expect(capturedSqlStmts.some((stmt) => stmt.includes("content='O'Brien'"))).toBe(false)
   })
 
   it('目标路径与笔记本含单引号时，兜底 SQL 语句做转义', async () => {
@@ -726,7 +802,10 @@ describe('TransportService SQL 参数转义', () => {
         }
         if (stmt.includes('hpath=') && stmt.includes('LIMIT 1')) {
           // 目标路径 SQL 兜底查询
-          return kernelOk([{ id: "idSql'x", hpath: quotedPath }])
+          return kernelOk([{
+            id: "idSql'x",
+            hpath: quotedPath,
+          }])
         }
         return kernelOk([])
       }
@@ -741,20 +820,26 @@ describe('TransportService SQL 参数转义', () => {
     const hpath = await TransportService.transportDoc(
       'doc1',
       'T1',
-      makeConfig({ targetPath: quotedPath, targetNotebookId: "nb'1" }),
+      makeConfig({
+        targetPath: quotedPath,
+        targetNotebookId: "nb'1",
+      }),
     )
 
     expect(hpath).toBe(`${quotedPath}/T1`)
-    const stmt = capturedSqlStmts.find(s => s.includes('hpath=') && s.includes("box='nb''1'"))
+    const stmt = capturedSqlStmts.find((s) => s.includes('hpath=') && s.includes("box='nb''1'"))
     expect(stmt, '兜底 SQL 应包含转义后的 notebookId 与 hpath').toBeTruthy()
     expect(stmt).toContain("hpath='/it''s'")
     // 移动使用 SQL 兜底返回的目标节点 ID
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: "idSql'x" })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['new1'],
+      toID: "idSql'x",
+    })
   })
 })
 
-describe('TransportService 传送编排幂等恢复（阶段状态机）', () => {
+describe('transportService 传送编排幂等恢复（阶段状态机）', () => {
   /** 可切换的 SQL 轮询结果：模拟目标端索引延迟出现 */
   function stubWithPollRow(getPollRow: () => any | null) {
     mockedKernelPost.mockImplementation(async (url: string) => {
@@ -785,12 +870,18 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
 
     // 第一次：目标端索引迟迟未出现，轮询超时抛错（已导入，但编排未完成）
     await expect(
-      TransportService.transportDoc('doc1', 'T1', makeConfig(), { pollTimeoutMs: 30, pollIntervalMs: 10 }),
+      TransportService.transportDoc('doc1', 'T1', makeConfig(), {
+        pollTimeoutMs: 30,
+        pollIntervalMs: 10,
+      }),
     ).rejects.toThrow('建立索引超时')
 
     // 第二次（自动重探测后的重试）：索引就绪，应直接定位既有导入并完成移动
     pollRow = docRow('new1', '/T1', 'T1')
-    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig(), { pollTimeoutMs: 100, pollIntervalMs: 10 })
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig(), {
+      pollTimeoutMs: 100,
+      pollIntervalMs: 10,
+    })
 
     expect(hpath).toBe('/T1')
     // 关键断言：重试没有重新导出/上传，目标端不会产生第二篇同名文档
@@ -802,7 +893,7 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
 
   it('上传结果未知（超时中止）后重试：甄别已导入则跳过上传直接定位', async () => {
     let pollRow: any = null
-    let importSYShouldHang = true
+    const importSYShouldHang = true
     const fetchMock = stubFetch((url, body, init) => {
       if (url.includes(URLS.sql)) {
         const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
@@ -844,7 +935,7 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
 
   it('上传明确被目标端拒绝（HTTP 错误）后重试：全新导出上传不残留旧记录', async () => {
     let importStatus = 500
-    const fetchMock = stubFetch((url, body) => {
+    stubFetch((url, body) => {
       if (url.includes(URLS.sql)) {
         const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
         if (stmt.includes('ORDER BY updated')) {
@@ -904,19 +995,28 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
 
     // 第一次：所有标题的索引均未出现 → 全部定位失败，按失败抛出
     await expect(
-      TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }), { pollTimeoutMs: 30, pollIntervalMs: 10 }),
+      TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }), {
+        pollTimeoutMs: 30,
+        pollIntervalMs: 10,
+      }),
     ).rejects.toThrow('全部定位失败')
 
     // 第二次：索引就绪 → 不再重新导出上传，直接定位并批量移动
     batchPollRows = true
-    const result = await TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }), { pollTimeoutMs: 100, pollIntervalMs: 10 })
+    const result = await TransportService.transportDocs(['d1', 'd2'], makeConfig({ targetPath: '/A' }), {
+      pollTimeoutMs: 100,
+      pollIntervalMs: 10,
+    })
     expect(result).toBe('/A')
     const exportCalls = mockedKernelPost.mock.calls.filter(([u]) => u === URLS.exportSYs)
     expect(exportCalls).toHaveLength(1)
     const importCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.importSY))
     expect(importCalls).toHaveLength(1)
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['n1', 'n2'], toID: 'idA' })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['n1', 'n2'],
+      toID: 'idA',
+    })
   })
 
   it('批量部分标题定位失败时通过进度回调如实报告', async () => {
@@ -951,16 +1051,20 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
     const result = await TransportService.transportDocs(
       ['d1', 'd2'],
       makeConfig({ targetPath: '/A' }),
-      { pollTimeoutMs: 30, pollIntervalMs: 10, onProgress },
+      {
+        pollTimeoutMs: 30,
+        pollIntervalMs: 10,
+        onProgress,
+      },
     )
 
     expect(result).toBe('/A')
-    const warning = progressTexts.find(t => t.includes('部分文档未能移动至目标路径'))
+    const warning = progressTexts.find((t) => t.includes('部分文档未能移动至目标路径'))
     expect(warning).toContain('《T1》')
   })
 })
 
-describe('TransportService 移动结果轮询验证（SM-17）', () => {
+describe('transportService 移动结果轮询验证（SM-17）', () => {
   function stubMovePollScenario() {
     mockedKernelPost.mockImplementation(async (url: string) => {
       if (url === URLS.exportSY) {
@@ -998,7 +1102,16 @@ describe('TransportService 移动结果轮询验证（SM-17）', () => {
         getHPathCalls += 1
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
         const path = getHPathCalls <= 2 ? '/T1' : '/A/T1'
-        return { ok: true, status: 200, json: async () => ({ code: 0, msg: '', data: path, body: body }) }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 0,
+            msg: '',
+            data: path,
+            body,
+          }),
+        }
       }
       return prevImpl(input, init)
     })
@@ -1019,7 +1132,15 @@ describe('TransportService 移动结果轮询验证（SM-17）', () => {
     fetchMock.mockImplementation(async (input: any, init?: any) => {
       const url = String(input)
       if (url.includes(URLS.getHPathByID)) {
-        return { ok: true, status: 200, json: async () => ({ code: 0, msg: '', data: '/stale-position' }) }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 0,
+            msg: '',
+            data: '/stale-position',
+          }),
+        }
       }
       return prevImpl(input, init)
     })
@@ -1037,7 +1158,7 @@ describe('TransportService 移动结果轮询验证（SM-17）', () => {
   })
 })
 
-describe('TransportService 目标路径创建竞态（TOCTOU 兜底）', () => {
+describe('transportService 目标路径创建竞态（TOCTOU 兜底）', () => {
   it('createDocWithMd 报已存在时重查命中视为并发方已创建，编排继续', async () => {
     mockedKernelPost.mockImplementation(async (url: string) => {
       if (url === URLS.exportSY) {
@@ -1078,12 +1199,15 @@ describe('TransportService 目标路径创建竞态（TOCTOU 兜底）', () => {
     const createCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.createDoc))
     expect(createCalls).toHaveLength(1)
     const moveCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.moveDocs))
-    expect(JSON.parse(moveCalls[0][1].body)).toEqual({ fromIDs: ['new1'], toID: 'idB' })
+    expect(JSON.parse(moveCalls[0][1].body)).toEqual({
+      fromIDs: ['new1'],
+      toID: 'idB',
+    })
   })
 
   it('createDocWithMd 失败且重查仍未命中时按失败抛出', async () => {
     mockedKernelPost.mockImplementation(async () => kernelOk(null, -1, 'kernel error'))
-    stubFetch((url, body) => {
+    stubFetch((url, _body) => {
       if (url.includes(URLS.getIDs)) return kernelOk([])
       if (url.includes(URLS.createDoc)) return kernelOk(null, -1, 'disk full')
       if (url.includes(URLS.sql)) return kernelOk([])

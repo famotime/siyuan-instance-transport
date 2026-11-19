@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import {
+  describe,
+  expect,
+  it,
+} from 'vitest'
 
-import { isStaleTokenError, STALE_TOKEN_HINT } from '@/services/targetClient'
+import {
+  isStaleTokenError,
+  STALE_TOKEN_HINT,
+} from '@/services/targetClient'
 
 describe('残留 Token 401 容错判定（RF-003）', () => {
   it('提示子串与三处历史魔法字符串逐字节一致', () => {
@@ -20,6 +27,8 @@ describe('残留 Token 401 容错判定（RF-003）', () => {
 
   it('其他错误判定为 false', () => {
     expect(isStaleTokenError(new Error('API Token 鉴权失败 (HTTP 401)'))).toBe(false)
+    // 故意传空消息：验证判定不因空文案误报
+    // eslint-disable-next-line unicorn/error-message
     expect(isStaleTokenError(new Error(''))).toBe(false)
     expect(isStaleTokenError({ message: undefined })).toBe(false)
     expect(isStaleTokenError({})).toBe(false)

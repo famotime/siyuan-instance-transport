@@ -5,8 +5,13 @@
  * - 梯级 1：本机端口探测（系统 port.json 动态端口 + 常用固定端口 + 已配置历史端口）
  * - 梯级 2：同局域网网段扫描（仅私网地址或本机开发环境时启用）
  */
+/* eslint-disable node/prefer-global/process */
+// 插件运行于思源 Electron 宿主，依赖注入的全局 process 探测内核进程存活，无法改为模块导入
 import type { DiscoveredInstance } from '@/types/transport'
-import { cleanBaseUrl, postToTarget } from '@/services/targetClient'
+import {
+  cleanBaseUrl,
+  postToTarget,
+} from '@/services/targetClient'
 
 /**
  * 探测指定地址是否为思源笔记实例
@@ -51,8 +56,8 @@ export async function checkIsSiyuanInstance(
           )
           // 若返回 401 或 code !== 0 且提示鉴权错误，说明强制需要 Token
           if (
-            probeAuth.status === 401 ||
-            (probeAuth.data && probeAuth.data.code !== 0 && String(probeAuth.data.msg || '').toLowerCase().includes('auth'))
+            probeAuth.status === 401
+            || (probeAuth.data && probeAuth.data.code !== 0 && String(probeAuth.data.msg || '').toLowerCase().includes('auth'))
           ) {
             needToken = true
           }
@@ -298,7 +303,7 @@ export async function autoDiscoverInstances(
 
   // 梯级 2：同局域网网段探测
   const candidateSubnets: string[] = []
-  const isPrivateIp = /^(192\.168\.\d+|10\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+)\.\d+$/.test(currentHost)
+  const isPrivateIp = /^(?:192\.168\.\d+|10\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+)\.\d+$/.test(currentHost)
   if (isPrivateIp) {
     const subnetPrefix = currentHost.substring(0, currentHost.lastIndexOf('.') + 1)
     candidateSubnets.push(subnetPrefix)

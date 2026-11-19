@@ -5,5 +5,9 @@
  * 具体行为在各测试文件中用 `vi.mock('siyuan', factory)` 覆盖。
  */
 export async function fetchSyncPost(_url: string, _data?: any): Promise<any> {
-  return { code: 0, data: null, msg: '' }
+  return {
+    code: 0,
+    data: null,
+    msg: '',
+  }
 }

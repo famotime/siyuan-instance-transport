@@ -1,4 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TargetInstanceConfig } from '@/types/transport'
+
+import {
+  confirm,
+  fetchSyncPost,
+  hideMessage,
+  showMessage,
+} from 'siyuan'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+import { TransportService } from '@/services/transportService'
 
 // 插件入口依赖 `siyuan` 宿主模块：Plugin 基类、Dialog、showMessage 等均为宿主提供
 vi.mock('siyuan', () => ({
@@ -13,6 +29,7 @@ vi.mock('siyuan', () => ({
     async loadData(_storageName?: string): Promise<any> {
       return null
     }
+
     async removeData(_storageName?: string): Promise<void> {}
   },
   Dialog: class {
@@ -25,11 +42,6 @@ vi.mock('siyuan', () => ({
     destroy() {}
   },
 }))
-
-import { confirm, fetchSyncPost, hideMessage, showMessage } from 'siyuan'
-import InstanceTransportPlugin from '@/index'
-import { TransportService } from '@/services/transportService'
-import type { TargetInstanceConfig } from '@/types/transport'
 
 const mockedShow = vi.mocked(showMessage)
 const mockedHide = vi.mocked(hideMessage)
@@ -78,14 +90,22 @@ function stubFetch(handler: (url: string, body: any) => any) {
     if (result && typeof result === 'object' && 'ok' in result) {
       return result
     }
-    return { ok: true, status: 200, json: async () => result }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => result,
+    }
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
 
 function zipResponse() {
-  return { ok: true, status: 200, blob: async () => new Blob(['fake-zip-bytes']) }
+  return {
+    ok: true,
+    status: 200,
+    blob: async () => new Blob(['fake-zip-bytes']),
+  }
 }
 
 /** 单篇 happy path 内核 + 网络桩：标题 SQL / exportSY / 目标端轮询 / 导入 / 联动 */
@@ -94,26 +114,69 @@ function stubSingleDocHappyPath() {
     if (url === URLS.sql) {
       const stmt: string = data?.stmt || ''
       if (stmt.includes("id = 'doc1'") || stmt.includes("id='doc1'")) {
-        return { code: 0, msg: '', data: [{ content: 'T1' }] }
+        return {
+          code: 0,
+          msg: '',
+          data: [{ content: 'T1' }],
+        }
       }
-      return { code: 0, msg: '', data: [{ content: 'T1' }] }
+      return {
+        code: 0,
+        msg: '',
+        data: [{ content: 'T1' }],
+      }
     }
     if (url === URLS.exportSY) {
-      return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' } }
+      return {
+        code: 0,
+        msg: '',
+        data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' },
+      }
     }
-    return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+    return {
+      code: -1,
+      msg: `unexpected kernel call: ${url}`,
+      data: null,
+    }
   })
   return stubFetch((url, body) => {
     if (url.includes(URLS.sql)) {
       if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
-        return { code: 0, msg: '', data: [{ id: 'new1', hpath: '/T1' }] }
+        return {
+          code: 0,
+          msg: '',
+          data: [{
+            id: 'new1',
+            hpath: '/T1',
+          }],
+        }
       }
-      return { code: 0, msg: '', data: [] }
+      return {
+        code: 0,
+        msg: '',
+        data: [],
+      }
     }
-    if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
-    if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
+    if (url.includes(URLS.importSY)) {
+      return {
+        code: 0,
+        msg: '',
+        data: null,
+      }
+    }
+    if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) {
+      return {
+        code: 0,
+        msg: '',
+        data: null,
+      }
+    }
     if (url.includes('/tmp/export')) return zipResponse()
-    return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
+    return {
+      code: -1,
+      msg: `unexpected fetch: ${url}`,
+      data: null,
+    }
   })
 }
 
@@ -123,12 +186,24 @@ function stubBatchHappyPath() {
     if (url === URLS.sql) {
       const stmt: string = data?.stmt || ''
       const content = stmt.includes("'d1'") ? 'T1' : 'T2'
-      return { code: 0, msg: '', data: [{ content }] }
+      return {
+        code: 0,
+        msg: '',
+        data: [{ content }],
+      }
     }
     if (url === URLS.exportSYs) {
-      return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' } }
+      return {
+        code: 0,
+        msg: '',
+        data: { zip: 'http://127.0.0.1:6806/tmp/export-batch.zip' },
+      }
     }
-    return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+    return {
+      code: -1,
+      msg: `unexpected kernel call: ${url}`,
+      data: null,
+    }
   })
   return stubFetch((url, body) => {
     if (url.includes(URLS.sql)) {
@@ -137,17 +212,57 @@ function stubBatchHappyPath() {
         return {
           code: 0,
           msg: '',
-          data: stmt.includes("'T1'") ? [{ id: 'n1', hpath: '/T1' }] : [{ id: 'n2', hpath: '/T2' }],
+          data: stmt.includes("'T1'")
+            ? [{
+                id: 'n1',
+                hpath: '/T1',
+              }]
+            : [{
+                id: 'n2',
+                hpath: '/T2',
+              }],
         }
       }
-      return { code: 0, msg: '', data: [] }
+      return {
+        code: 0,
+        msg: '',
+        data: [],
+      }
     }
-    if (url.includes(URLS.getIDs)) return { code: 0, msg: '', data: ['idA'] }
-    if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
-    if (url.includes(URLS.moveDocs)) return { code: 0, msg: '', data: null }
-    if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
+    if (url.includes(URLS.getIDs)) {
+      return {
+        code: 0,
+        msg: '',
+        data: ['idA'],
+      }
+    }
+    if (url.includes(URLS.importSY)) {
+      return {
+        code: 0,
+        msg: '',
+        data: null,
+      }
+    }
+    if (url.includes(URLS.moveDocs)) {
+      return {
+        code: 0,
+        msg: '',
+        data: null,
+      }
+    }
+    if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) {
+      return {
+        code: 0,
+        msg: '',
+        data: null,
+      }
+    }
     if (url.includes('/tmp/export')) return zipResponse()
-    return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
+    return {
+      code: -1,
+      msg: `unexpected fetch: ${url}`,
+      data: null,
+    }
   })
 }
 
@@ -207,14 +322,26 @@ describe('插件传送编排（RF-004 入口层）', () => {
     stubSingleDocHappyPath()
     // 仅存在全局 protyle（无激活窗口标记）：走低优先级兜底
     document.body.innerHTML = '<div class="protyle"><span data-doc-id="doc1"></span></div>'
-    mockedKernelPost.mockImplementation(async (url: string, data: any) => {
+    mockedKernelPost.mockImplementation(async (url: string, _data: any) => {
       if (url === URLS.sql) {
-        return { code: 0, msg: '', data: [{ content: 'T1' }] }
+        return {
+          code: 0,
+          msg: '',
+          data: [{ content: 'T1' }],
+        }
       }
       if (url === URLS.exportSY) {
-        return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' } }
+        return {
+          code: 0,
+          msg: '',
+          data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' },
+        }
       }
-      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+      return {
+        code: -1,
+        msg: `unexpected kernel call: ${url}`,
+        data: null,
+      }
     })
     mockedConfirm.mockImplementation((_title, _text, onConfirm) => {
       onConfirm?.({} as any)
@@ -236,9 +363,17 @@ describe('插件传送编排（RF-004 入口层）', () => {
     document.body.innerHTML = '<div class="protyle"><span data-doc-id="doc1"></span></div>'
     mockedKernelPost.mockImplementation(async (url: string) => {
       if (url === URLS.sql) {
-        return { code: 0, msg: '', data: [{ content: 'T1' }] }
+        return {
+          code: 0,
+          msg: '',
+          data: [{ content: 'T1' }],
+        }
       }
-      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+      return {
+        code: -1,
+        msg: `unexpected kernel call: ${url}`,
+        data: null,
+      }
     })
     mockedConfirm.mockImplementation((_title, _text, _onConfirm, onCancel) => {
       onCancel?.({} as any)
@@ -271,8 +406,16 @@ describe('插件传送编排（RF-004 入口层）', () => {
 
   it('handleTransportDoc：执行失败时错误提示且仍关闭进度消息', async () => {
     const plugin = await makePlugin(makeConfig())
-    mockedKernelPost.mockResolvedValue({ code: -1, msg: 'export boom', data: null })
-    stubFetch(() => ({ code: 0, msg: '', data: [] }))
+    mockedKernelPost.mockResolvedValue({
+      code: -1,
+      msg: 'export boom',
+      data: null,
+    })
+    stubFetch(() => ({
+      code: 0,
+      msg: '',
+      data: [],
+    }))
 
     await plugin.handleTransportDoc('doc1')
 
@@ -342,7 +485,10 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
   })
 
   it('loadPluginConfig：拒绝比内存更旧的磁盘快照（旧同步回退防护）', async () => {
-    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://memory:6806', revision: 2000 }))
+    const plugin = await makePlugin(makeConfig({
+      targetUrl: 'http://memory:6806',
+      revision: 2000,
+    }))
     vi.spyOn(plugin, 'loadData').mockResolvedValue({
       ...makeConfig({ targetUrl: 'http://stale-sync:6806' }),
       revision: 1000,
@@ -354,7 +500,10 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
   })
 
   it('loadPluginConfig：磁盘 revision 更新时接受新快照', async () => {
-    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://memory:6806', revision: 1000 }))
+    const plugin = await makePlugin(makeConfig({
+      targetUrl: 'http://memory:6806',
+      revision: 1000,
+    }))
     vi.spyOn(plugin, 'loadData').mockResolvedValue({
       ...makeConfig({ targetUrl: 'http://newer-sync:6806' }),
       revision: 2000,
@@ -366,7 +515,10 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
   })
 
   it('loadPluginConfig：无 revision 的磁盘配置（手动编辑/旧版本）总是接受', async () => {
-    const plugin = await makePlugin(makeConfig({ targetUrl: 'http://memory:6806', revision: 2000 }))
+    const plugin = await makePlugin(makeConfig({
+      targetUrl: 'http://memory:6806',
+      revision: 2000,
+    }))
     vi.spyOn(plugin, 'loadData').mockResolvedValue(makeConfig({ targetUrl: 'http://manual:6806' }))
 
     await plugin.onDataChanged('sync')
@@ -375,35 +527,85 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
   })
 
   it('自动重探测切换目标实例后，重试提示包含切换来源', async () => {
-    const plugin = await makePlugin(makeConfig({ autoDetect: true, targetUrl: 'http://127.0.0.1:6806' }))
+    const plugin = await makePlugin(makeConfig({
+      autoDetect: true,
+      targetUrl: 'http://127.0.0.1:6806',
+    }))
     let exportCalls = 0
     mockedKernelPost.mockImplementation(async (url: string) => {
       if (url === URLS.exportSY) {
         exportCalls += 1
         if (exportCalls === 1) {
-          return { code: -1, msg: 'export boom', data: null }
+          return {
+            code: -1,
+            msg: 'export boom',
+            data: null,
+          }
         }
-        return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6807/tmp/export-doc1.zip' } }
+        return {
+          code: 0,
+          msg: '',
+          data: { zip: 'http://127.0.0.1:6807/tmp/export-doc1.zip' },
+        }
       }
-      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+      return {
+        code: -1,
+        msg: `unexpected kernel call: ${url}`,
+        data: null,
+      }
     })
     stubFetch((url, body) => {
       if (url.includes(URLS.sql)) {
         if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
-          return { code: 0, msg: '', data: [{ id: 'new1', hpath: '/T1' }] }
+          return {
+            code: 0,
+            msg: '',
+            data: [{
+              id: 'new1',
+              hpath: '/T1',
+            }],
+          }
         }
-        return { code: 0, msg: '', data: [] }
+        return {
+          code: 0,
+          msg: '',
+          data: [],
+        }
       }
-      if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
-      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
+      if (url.includes(URLS.importSY)) {
+        return {
+          code: 0,
+          msg: '',
+          data: null,
+        }
+      }
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) {
+        return {
+          code: 0,
+          msg: '',
+          data: null,
+        }
+      }
       if (url.includes('/tmp/export')) return zipResponse()
-      return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
+      return {
+        code: -1,
+        msg: `unexpected fetch: ${url}`,
+        data: null,
+      }
     })
     const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockResolvedValue([
-      { url: 'http://127.0.0.1:6807', needToken: false, isLocal: true },
+      {
+        url: 'http://127.0.0.1:6807',
+        needToken: false,
+        isLocal: true,
+      },
     ])
     const notebooksSpy = vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([
-      { id: 'nb1', name: '笔记一', closed: false },
+      {
+        id: 'nb1',
+        name: '笔记一',
+        closed: false,
+      },
     ])
 
     try {
@@ -423,36 +625,86 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
   })
 
   it('重探测目标实例缺少原笔记本时切换到第一个可用并明确提示', async () => {
-    const plugin = await makePlugin(makeConfig({ autoDetect: true, targetUrl: 'http://127.0.0.1:6806' }))
+    const plugin = await makePlugin(makeConfig({
+      autoDetect: true,
+      targetUrl: 'http://127.0.0.1:6806',
+    }))
     let exportCalls = 0
     mockedKernelPost.mockImplementation(async (url: string) => {
       if (url === URLS.exportSY) {
         exportCalls += 1
         if (exportCalls === 1) {
-          return { code: -1, msg: 'export boom', data: null }
+          return {
+            code: -1,
+            msg: 'export boom',
+            data: null,
+          }
         }
-        return { code: 0, msg: '', data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' } }
+        return {
+          code: 0,
+          msg: '',
+          data: { zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' },
+        }
       }
-      return { code: -1, msg: `unexpected kernel call: ${url}`, data: null }
+      return {
+        code: -1,
+        msg: `unexpected kernel call: ${url}`,
+        data: null,
+      }
     })
     stubFetch((url, body) => {
       if (url.includes(URLS.sql)) {
         if (typeof body?.stmt === 'string' && body.stmt.includes('hpath')) {
-          return { code: 0, msg: '', data: [{ id: 'new1', hpath: '/T1' }] }
+          return {
+            code: 0,
+            msg: '',
+            data: [{
+              id: 'new1',
+              hpath: '/T1',
+            }],
+          }
         }
-        return { code: 0, msg: '', data: [] }
+        return {
+          code: 0,
+          msg: '',
+          data: [],
+        }
       }
-      if (url.includes(URLS.importSY)) return { code: 0, msg: '', data: null }
-      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return { code: 0, msg: '', data: null }
+      if (url.includes(URLS.importSY)) {
+        return {
+          code: 0,
+          msg: '',
+          data: null,
+        }
+      }
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) {
+        return {
+          code: 0,
+          msg: '',
+          data: null,
+        }
+      }
       if (url.includes('/tmp/export')) return zipResponse()
-      return { code: -1, msg: `unexpected fetch: ${url}`, data: null }
+      return {
+        code: -1,
+        msg: `unexpected fetch: ${url}`,
+        data: null,
+      }
     })
     const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockResolvedValue([
-      { url: 'http://127.0.0.1:6806', needToken: false, isLocal: true },
+      {
+        url: 'http://127.0.0.1:6806',
+        needToken: false,
+        isLocal: true,
+      },
     ])
     // 目标实例上只有另一个笔记本
     const notebooksSpy = vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([
-      { id: 'nb9', name: '备用库', closed: false },
+      {
+        id: 'nb9',
+        name: '备用库',
+        closed: false,
+      },
     ])
 
     try {

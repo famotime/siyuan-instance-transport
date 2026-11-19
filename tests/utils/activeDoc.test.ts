@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest'
 
 import {
   extractRootIdFromElement,
@@ -18,31 +23,31 @@ describe('extractRootIdFromElement（单节点解析）', () => {
     expect(extractRootIdFromElement(null)).toBeUndefined()
   })
 
-  it('A：思源原生绑定的 element.protyle.block.rootID 优先', () => {
+  it('a：思源原生绑定的 element.protyle.block.rootID 优先', () => {
     const el = document.createElement('div')
     ;(el as any).protyle = { block: { rootID: 'id-protyle-obj' } }
     expect(extractRootIdFromElement(el)).toBe('id-protyle-obj')
   })
 
-  it('A2：protyle.options.blockId 兜底', () => {
+  it('a2：protyle.options.blockId 兜底', () => {
     const el = document.createElement('div')
     ;(el as any).protyle = { options: { blockId: 'id-options' } }
     expect(extractRootIdFromElement(el)).toBe('id-options')
   })
 
-  it('B：文档标题节点 data-node-id（标题块 ID 恒等于 rootID）', () => {
+  it('b：文档标题节点 data-node-id（标题块 ID 恒等于 rootID）', () => {
     const el = document.createElement('div')
     el.innerHTML = '<div class="protyle-title" data-node-id="id-title"></div>'
     expect(extractRootIdFromElement(el)).toBe('id-title')
   })
 
-  it('C：背景图节点 data-node-id', () => {
+  it('c：背景图节点 data-node-id', () => {
     const el = document.createElement('div')
     el.innerHTML = '<div class="protyle-background" data-node-id="id-bg"></div>'
     expect(extractRootIdFromElement(el)).toBe('id-bg')
   })
 
-  it('D：protyle-content 的 data-doc-id / data-node-id', () => {
+  it('d：protyle-content 的 data-doc-id / data-node-id', () => {
     const withDocId = document.createElement('div')
     withDocId.innerHTML = '<div class="protyle-content" data-doc-id="id-content-doc"></div>'
     expect(extractRootIdFromElement(withDocId)).toBe('id-content-doc')
@@ -52,7 +57,7 @@ describe('extractRootIdFromElement（单节点解析）', () => {
     expect(extractRootIdFromElement(withNodeId)).toBe('id-content-node')
   })
 
-  it('E：内部任意 data-doc-id 节点兜底', () => {
+  it('e：内部任意 data-doc-id 节点兜底', () => {
     const el = document.createElement('div')
     el.innerHTML = '<span data-doc-id="id-any"></span>'
     expect(extractRootIdFromElement(el)).toBe('id-any')
@@ -133,7 +138,10 @@ describe('resolveActiveDocId（组合入口）', () => {
 describe('resolveActiveDocIdDetailed（置信来源标注，SM-18）', () => {
   it('命令上下文解析为高置信度', () => {
     const context = { protyle: { block: { rootID: 'id-context' } } } as any
-    expect(resolveActiveDocIdDetailed(context)).toEqual({ docId: 'id-context', fromFallback: false })
+    expect(resolveActiveDocIdDetailed(context)).toEqual({
+      docId: 'id-context',
+      fromFallback: false,
+    })
   })
 
   it('激活窗口范围选择器命中为高置信度', () => {
@@ -144,7 +152,10 @@ describe('resolveActiveDocIdDetailed（置信来源标注，SM-18）', () => {
         </div>
       </div>
     `
-    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-focused', fromFallback: false })
+    expect(resolveActiveDocIdDetailed()).toEqual({
+      docId: 'id-focused',
+      fromFallback: false,
+    })
   })
 
   it('全局未隐藏 protyle 兜底命中标注 fromFallback', () => {
@@ -153,7 +164,10 @@ describe('resolveActiveDocIdDetailed（置信来源标注，SM-18）', () => {
         <span data-doc-id="id-global-fallback"></span>
       </div>
     `
-    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-global-fallback', fromFallback: true })
+    expect(resolveActiveDocIdDetailed()).toEqual({
+      docId: 'id-global-fallback',
+      fromFallback: true,
+    })
   })
 
   it('面包屑兜底命中标注 fromFallback', () => {
@@ -162,12 +176,18 @@ describe('resolveActiveDocIdDetailed（置信来源标注，SM-18）', () => {
         <span class="protyle-breadcrumb__item" data-node-id="id-crumb"></span>
       </div>
     `
-    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-crumb', fromFallback: true })
+    expect(resolveActiveDocIdDetailed()).toEqual({
+      docId: 'id-crumb',
+      fromFallback: true,
+    })
   })
 
   it('全局 data-doc-id 兜底命中标注 fromFallback', () => {
     document.body.innerHTML = '<div data-doc-id="id-global"></div>'
-    expect(resolveActiveDocIdDetailed()).toEqual({ docId: 'id-global', fromFallback: true })
+    expect(resolveActiveDocIdDetailed()).toEqual({
+      docId: 'id-global',
+      fromFallback: true,
+    })
   })
 
   it('空 DOM 返回 undefined', () => {
@@ -185,6 +205,9 @@ describe('resolveActiveDocIdDetailed（置信来源标注，SM-18）', () => {
       </div>
     `
     const resolution = resolveActiveDocIdDetailed()
-    expect(resolution).toEqual({ docId: 'id-focused', fromFallback: false })
+    expect(resolution).toEqual({
+      docId: 'id-focused',
+      fromFallback: false,
+    })
   })
 })

@@ -1,4 +1,5 @@
 /* eslint-disable node/prefer-global/process */
+import { Buffer } from "node:buffer"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import vue from "@vitejs/plugin-vue"
@@ -152,8 +153,8 @@ export default defineConfig(({
                   inDir: "./dist",
                   outDir: "./",
                   outFileName: "package.zip",
-                // 过滤以点开头的文件和目录，确保符合思源集市规范，避免数据同步异常
-                filter: (fileName) => !fileName.startsWith("."),
+                  // 过滤以点开头的文件和目录，确保符合思源集市规范，避免数据同步异常
+                  filter: (fileName) => !fileName.startsWith("."),
                 }),
               ]),
         ],

@@ -8,7 +8,7 @@ export default defineConfig({
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
       // `siyuan` 为纯类型包（运行时由思源宿主提供），测试环境指向桩模块
-      siyuan: fileURLToPath(new URL("./tests/mocks/siyuan.ts", import.meta.url)),
+      "siyuan": fileURLToPath(new URL("./tests/mocks/siyuan.ts", import.meta.url)),
     },
   },
   test: {

@@ -1,12 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-// `siyuan` 包在测试环境不可用（纯类型包），mock 内核侧 fetchSyncPost：
-// 默认返回失败，使 postToTarget 的内核代理兜底对"死亡端点"快速失败
-vi.mock('siyuan', () => ({
-  fetchSyncPost: vi.fn(async () => ({ code: -1, msg: 'proxy unavailable', data: null })),
-}))
-
-import { fetchSyncPost } from 'siyuan'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import {
   autoDiscoverInstances,
   checkIsSiyuanInstance,
@@ -14,7 +13,15 @@ import {
   isCurrentInstance,
 } from '@/services/discovery'
 
-const mockedKernelPost = vi.mocked(fetchSyncPost)
+// `siyuan` 包在测试环境不可用（纯类型包），mock 内核侧 fetchSyncPost：
+// 默认返回失败，使 postToTarget 的内核代理兜底对"死亡端点"快速失败
+vi.mock('siyuan', () => ({
+  fetchSyncPost: vi.fn(async () => ({
+    code: -1,
+    msg: 'proxy unavailable',
+    data: null,
+  })),
+}))
 
 interface LiveEndpoint {
   host: string
@@ -47,20 +54,52 @@ function stubDiscoveryFetch(live: LiveEndpoint[], requestedUrls: string[]) {
     const match = url.match(/^(https?):\/\/([^:/]+):(\d+)(\/api\/.*)$/)
     if (!match) throw new TypeError('fetch failed')
     const [, protocol, host, port] = match
-    const entry = live.find(e => e.host === host && String(e.port) === port)
+    const entry = live.find((e) => e.host === host && String(e.port) === port)
     if (!entry) throw new TypeError('fetch failed')
     if (entry.protocol && entry.protocol !== protocol) throw new TypeError('fetch failed')
     if (url.includes('/api/system/version')) {
-      return { ok: true, status: 200, json: async () => ({ code: 0, msg: '', data: entry.version ?? '3.1.0' }) }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 0,
+          msg: '',
+          data: entry.version ?? '3.1.0',
+        }),
+      }
     }
     if (url.includes('/api/notebook/lsNotebooks')) {
       if (entry.auth) {
-        return { ok: false, status: 401, json: async () => ({ code: -1, msg: 'auth failed', data: null }) }
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({
+            code: -1,
+            msg: 'auth failed',
+            data: null,
+          }),
+        }
       }
       if (entry.authMsg) {
-        return { ok: true, status: 200, json: async () => ({ code: -1, msg: 'Auth error: token mismatch', data: null }) }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: -1,
+            msg: 'Auth error: token mismatch',
+            data: null,
+          }),
+        }
       }
-      return { ok: true, status: 200, json: async () => ({ code: 0, msg: '', data: { notebooks: [] } }) }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 0,
+          msg: '',
+          data: { notebooks: [] },
+        }),
+      }
     }
     throw new TypeError('fetch failed')
   })
@@ -103,7 +142,10 @@ afterEach(() => {
 
 describe('checkIsSiyuanInstance（单实例探测与鉴权甄别）', () => {
   it('正常实例：返回版本号、isLocal，鉴权探测通过时无需 Token', async () => {
-    stubDiscoveryFetch([{ host: '127.0.0.1', port: 6807 }], [])
+    stubDiscoveryFetch([{
+      host: '127.0.0.1',
+      port: 6807,
+    }], [])
 
     const result = await checkIsSiyuanInstance('http://127.0.0.1:6807/')
 
@@ -116,7 +158,11 @@ describe('checkIsSiyuanInstance（单实例探测与鉴权甄别）', () => {
   })
 
   it('二段探测 401 时标注 needToken', async () => {
-    stubDiscoveryFetch([{ host: '127.0.0.1', port: 6807, auth: true }], [])
+    stubDiscoveryFetch([{
+      host: '127.0.0.1',
+      port: 6807,
+      auth: true,
+    }], [])
 
     const result = await checkIsSiyuanInstance('http://127.0.0.1:6807')
 
@@ -125,7 +171,11 @@ describe('checkIsSiyuanInstance（单实例探测与鉴权甄别）', () => {
   })
 
   it('鉴权探测返回含 auth 的业务错误时标注 needToken', async () => {
-    stubDiscoveryFetch([{ host: '127.0.0.1', port: 6807, authMsg: true }], [])
+    stubDiscoveryFetch([{
+      host: '127.0.0.1',
+      port: 6807,
+      authMsg: true,
+    }], [])
 
     const result = await checkIsSiyuanInstance('http://127.0.0.1:6807')
 
@@ -133,7 +183,10 @@ describe('checkIsSiyuanInstance（单实例探测与鉴权甄别）', () => {
   })
 
   it('局域网地址 isLocal 为 false', async () => {
-    stubDiscoveryFetch([{ host: '192.168.1.5', port: 6806 }], [])
+    stubDiscoveryFetch([{
+      host: '192.168.1.5',
+      port: 6806,
+    }], [])
 
     const result = await checkIsSiyuanInstance('http://192.168.1.5:6806')
 
@@ -167,7 +220,11 @@ describe('checkIsSiyuanInstance（单实例探测与鉴权甄别）', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ code: -1, msg: 'auth failed', data: null }),
+      json: async () => ({
+        code: -1,
+        msg: 'auth failed',
+        data: null,
+      }),
     })))
 
     const result = await checkIsSiyuanInstance('http://127.0.0.1:6807')
@@ -230,7 +287,7 @@ describe('isCurrentInstance（自身判定与端口归一化）', () => {
 describe('getLocalSiyuanPortsFromSystem（系统 port.json 读取）', () => {
   it('存活进程的端口保留，退出进程端口被剔除', async () => {
     installRequireStub({
-      '999999901': 6806, // 不存在的 pid → kill 检查失败 → 剔除
+      999999901: 6806, // 不存在的 pid → kill 检查失败 → 剔除
       [String(process.pid)]: 6808, // 当前测试进程 → 存活
     })
 
@@ -238,20 +295,30 @@ describe('getLocalSiyuanPortsFromSystem（系统 port.json 读取）', () => {
   })
 
   it('全部进程已退出时回退返回文件中的全部有效端口', () => {
-    installRequireStub({ '999999901': 6806, '999999902': 7000 })
+    installRequireStub({
+      999999901: 6806,
+      999999902: 7000,
+    })
 
     const ports = getLocalSiyuanPortsFromSystem()
     expect(ports.sort((a, b) => a - b)).toEqual([6806, 7000])
   })
 
   it('无效端口（0/超范围）被过滤', () => {
-    installRequireStub({ '999999901': 0, '999999902': 70000, '999999903': 6806 })
+    installRequireStub({
+      999999901: 0,
+      999999902: 70000,
+      999999903: 6806,
+    })
 
     expect(getLocalSiyuanPortsFromSystem()).toEqual([6806])
   })
 
   it('同端口多条记录去重', () => {
-    installRequireStub({ [String(process.pid)]: 6806, '999999901': 6806 })
+    installRequireStub({
+      [String(process.pid)]: 6806,
+      999999901: 6806,
+    })
 
     expect(getLocalSiyuanPortsFromSystem()).toEqual([6806])
   })
@@ -277,8 +344,17 @@ describe('autoDiscoverInstances（梯级扫描编排）', () => {
     const requestedUrls: string[] = []
     stubDiscoveryFetch(
       [
-        { host: '127.0.0.1', port: 6807, version: '3.1.0' },
-        { host: '127.0.0.1', port: 6808, version: '3.0.0', auth: true },
+        {
+          host: '127.0.0.1',
+          port: 6807,
+          version: '3.1.0',
+        },
+        {
+          host: '127.0.0.1',
+          port: 6808,
+          version: '3.0.0',
+          auth: true,
+        },
       ],
       requestedUrls,
     )
@@ -286,63 +362,90 @@ describe('autoDiscoverInstances（梯级扫描编排）', () => {
 
     const list = await autoDiscoverInstances(
       undefined,
-      item => foundUrls.push(item.url),
+      (item) => foundUrls.push(item.url),
       'http://127.0.0.1:6809',
     )
 
-    const ports = list.map(item => Number(new URL(item.url).port)).sort((a, b) => a - b)
+    const ports = list.map((item) => Number(new URL(item.url).port)).sort((a, b) => a - b)
     expect(ports).toEqual([6807, 6808])
     // 自身（当前页面端口 6806）严格排除
-    expect(list.some(item => Number(new URL(item.url).port) === 6806)).toBe(false)
+    expect(list.some((item) => Number(new URL(item.url).port) === 6806)).toBe(false)
     // needToken / 版本 / isLocal 标注正确
-    const by6807 = list.find(item => item.url.includes(':6807'))
-    const by6808 = list.find(item => item.url.includes(':6808'))
-    expect(by6807).toMatchObject({ needToken: false, version: '3.1.0', isLocal: true })
-    expect(by6808).toMatchObject({ needToken: true, version: '3.0.0', isLocal: true })
+    const by6807 = list.find((item) => item.url.includes(':6807'))
+    const by6808 = list.find((item) => item.url.includes(':6808'))
+    expect(by6807).toMatchObject({
+      needToken: false,
+      version: '3.1.0',
+      isLocal: true,
+    })
+    expect(by6808).toMatchObject({
+      needToken: true,
+      version: '3.0.0',
+      isLocal: true,
+    })
     // onFound 与最终列表一致
-    expect(foundUrls.sort()).toEqual(list.map(item => item.url).sort())
+    expect(foundUrls.sort()).toEqual(list.map((item) => item.url).sort())
     // preferred 端口被优先探测
     expect(requestedUrls).toContain('http://127.0.0.1:6809/api/system/version')
   })
 
-  it('HTTP 页面优先探测 http 且命中后不再探测 https 备选；https-only 端口走降级', async () => {
+  it('hTTP 页面优先探测 http 且命中后不再探测 https 备选；https-only 端口走降级', async () => {
     const requestedUrls: string[] = []
     stubDiscoveryFetch(
       [
-        { host: '127.0.0.1', port: 6808, protocol: 'http' },
-        { host: '127.0.0.1', port: 6518, protocol: 'https' },
+        {
+          host: '127.0.0.1',
+          port: 6808,
+          protocol: 'http',
+        },
+        {
+          host: '127.0.0.1',
+          port: 6518,
+          protocol: 'https',
+        },
       ],
       requestedUrls,
     )
 
     const list = await autoDiscoverInstances()
-    const ports = list.map(item => Number(new URL(item.url).port)).sort((a, b) => a - b)
+    const ports = list.map((item) => Number(new URL(item.url).port)).sort((a, b) => a - b)
     expect(ports).toEqual([6518, 6808])
 
     // 6808：http 首选命中，https 备选未发起
     expect(requestedUrls).toContain('http://127.0.0.1:6808/api/system/version')
-    expect(requestedUrls.some(u => u.startsWith('https://127.0.0.1:6808'))).toBe(false)
+    expect(requestedUrls.some((u) => u.startsWith('https://127.0.0.1:6808'))).toBe(false)
     // 6518：http 失败后按序降级 https
-    const httpIdx = requestedUrls.findIndex(u => u.startsWith('http://127.0.0.1:6518'))
-    const httpsIdx = requestedUrls.findIndex(u => u.startsWith('https://127.0.0.1:6518'))
+    const httpIdx = requestedUrls.findIndex((u) => u.startsWith('http://127.0.0.1:6518'))
+    const httpsIdx = requestedUrls.findIndex((u) => u.startsWith('https://127.0.0.1:6518'))
     expect(httpIdx).toBeGreaterThanOrEqual(0)
     expect(httpsIdx).toBeGreaterThan(httpIdx)
   })
 
   it('localhost 环境兜底扫描常见网段并发现局域网实例', async () => {
     const requestedUrls: string[] = []
-    stubDiscoveryFetch([{ host: '192.168.1.5', port: 6806, version: '3.1.2' }], requestedUrls)
+    stubDiscoveryFetch([{
+      host: '192.168.1.5',
+      port: 6806,
+      version: '3.1.2',
+    }], requestedUrls)
 
     const list = await autoDiscoverInstances()
 
-    const lan = list.find(item => item.url.includes('192.168.1.5'))
-    expect(lan).toMatchObject({ isLocal: false, version: '3.1.2', needToken: false })
+    const lan = list.find((item) => item.url.includes('192.168.1.5'))
+    expect(lan).toMatchObject({
+      isLocal: false,
+      version: '3.1.2',
+      needToken: false,
+    })
     expect(requestedUrls).toContain('http://192.168.1.5:6806/api/system/version')
   })
 
   it('发现局域网实例后中止：不再扫描后续批次与网段', async () => {
     const requestedUrls: string[] = []
-    stubDiscoveryFetch([{ host: '192.168.1.5', port: 6806 }], requestedUrls)
+    stubDiscoveryFetch([{
+      host: '192.168.1.5',
+      port: 6806,
+    }], requestedUrls)
     const controller = new AbortController()
 
     const list = await autoDiscoverInstances(controller.signal, (item) => {
@@ -351,11 +454,11 @@ describe('autoDiscoverInstances（梯级扫描编排）', () => {
       }
     })
 
-    expect(list.some(item => item.url.includes('192.168.1.5'))).toBe(true)
+    expect(list.some((item) => item.url.includes('192.168.1.5'))).toBe(true)
     // 中止后不再发起第二个子网（192.168.0.x）的任何请求
-    expect(requestedUrls.some(u => u.includes('192.168.0.'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('192.168.0.'))).toBe(false)
     // 中止点之后（第二批 192.168.1.22+）不再发起请求
-    expect(requestedUrls.some(u => u.includes('192.168.1.22'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('192.168.1.22'))).toBe(false)
   })
 
   it('外部域名访问时不盲扫私网网段且优先探测 https', async () => {
@@ -368,20 +471,23 @@ describe('autoDiscoverInstances（梯级扫描编排）', () => {
     expect(list).toEqual([])
     expect(requestedUrls.length).toBeGreaterThan(0)
     // 全部为本机探测请求且主选协议为 https（HTTPS 页面优先）
-    expect(requestedUrls.every(u => u.startsWith('https://127.0.0.1:'))).toBe(true)
+    expect(requestedUrls.every((u) => u.startsWith('https://127.0.0.1:'))).toBe(true)
     // 不发起任何 192.168 网段扫描
-    expect(requestedUrls.some(u => u.includes('192.168.'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('192.168.'))).toBe(false)
   })
 
   it('signal 预先中止时不添加实例且跳过局域网扫描', async () => {
     const requestedUrls: string[] = []
-    stubDiscoveryFetch([{ host: '127.0.0.1', port: 6807 }], requestedUrls)
+    stubDiscoveryFetch([{
+      host: '127.0.0.1',
+      port: 6807,
+    }], requestedUrls)
     const controller = new AbortController()
     controller.abort()
 
     const list = await autoDiscoverInstances(controller.signal)
 
     expect(list).toEqual([])
-    expect(requestedUrls.some(u => u.includes('192.168.'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('192.168.'))).toBe(false)
   })
 })

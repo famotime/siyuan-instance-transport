@@ -18,11 +18,20 @@
           class="b3-radio"
         />
         <span class="item-url">{{ item.url }}</span>
-        <span class="badge" :class="item.isLocal ? 'badge-local' : 'badge-lan'">
+        <span
+          class="badge"
+          :class="item.isLocal ? 'badge-local' : 'badge-lan'"
+        >
           {{ item.isLocal ? '本机' : '局域网' }}
         </span>
-        <span v-if="item.version" class="badge badge-version">v{{ item.version }}</span>
-        <span v-if="item.needToken" class="badge badge-token">需Token</span>
+        <span
+          v-if="item.version"
+          class="badge badge-version"
+        >v{{ item.version }}</span>
+        <span
+          v-if="item.needToken"
+          class="badge badge-token"
+        >需Token</span>
       </div>
     </div>
   </div>

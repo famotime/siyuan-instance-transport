@@ -38,7 +38,7 @@ export function cleanBaseUrl(url: string): string {
 export function createHeaders(token?: string): Record<string, string> {
   const headers: Record<string, string> = {}
   if (token && token.trim()) {
-    headers['Authorization'] = `Token ${token.trim()}`
+    headers.Authorization = `Token ${token.trim()}`
   }
   return headers
 }
@@ -111,7 +111,11 @@ export async function postToTarget(
   } catch {
     // 原生 fetch 失败（如触发 CORS 或网络阻断），尝试通过内核代理兜底
     if (signal?.aborted) {
-      return { ok: false, status: 0, data: null }
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+      }
     }
     return postViaKernelProxy(fullUrl, payload, headers, timeoutMs)
   } finally {
@@ -147,7 +151,10 @@ async function postViaKernelProxy(
     })
 
     if (proxyRes && proxyRes.code === 0 && proxyRes.data) {
-      const { status, body } = proxyRes.data
+      const {
+        status,
+        body,
+      } = proxyRes.data
       let parsedBody: any = null
       try {
         parsedBody = typeof body === 'string' ? JSON.parse(body) : body
@@ -163,5 +170,9 @@ async function postViaKernelProxy(
   } catch {
     // 代理异常静默失败
   }
-  return { ok: false, status: 0, data: null }
+  return {
+    ok: false,
+    status: 0,
+    data: null,
+  }
 }

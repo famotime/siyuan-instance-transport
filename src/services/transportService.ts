@@ -4,8 +4,19 @@
  * 职责：目标文件树准备、.sy.zip 导出→上传→导入→定位→移动的完整编排，以及目标端联动。
  * 网络传输层见 `@/services/targetClient`，实例探测见 `@/services/discovery`。
  */
-import type { TargetInstanceConfig, TargetNotebook, TargetPathInfo } from '@/types/transport'
+import type {
+  TargetInstanceConfig,
+  TargetNotebook,
+  TargetPathInfo,
+} from '@/types/transport'
 import { fetchSyncPost } from 'siyuan'
+import {
+  autoDiscoverInstance,
+  autoDiscoverInstances,
+  checkIsSiyuanInstance,
+  getLocalSiyuanPortsFromSystem,
+  isCurrentInstance,
+} from '@/services/discovery'
 import {
   cleanBaseUrl,
   createHeaders,
@@ -13,17 +24,8 @@ import {
   isStaleTokenError,
   postToTarget,
 } from '@/services/targetClient'
-import {
-  autoDiscoverInstance,
-  autoDiscoverInstances,
-  checkIsSiyuanInstance,
-  getLocalSiyuanPortsFromSystem,
-  isCurrentInstance,
-} from '@/services/discovery'
 import { escapeSqlLiteral } from '@/utils/sql'
 
-// 对外重导出传输层与探测模块的公开函数，保持既有引用路径 `@/services/transportService` 可用
-export { cleanBaseUrl, createHeaders, isMixedContent, isStaleTokenError, postToTarget, STALE_TOKEN_HINT } from '@/services/targetClient'
 export {
   autoDiscoverInstance,
   autoDiscoverInstances,
@@ -31,6 +33,15 @@ export {
   getLocalSiyuanPortsFromSystem,
   isCurrentInstance,
 } from '@/services/discovery'
+// 对外重导出传输层与探测模块的公开函数，保持既有引用路径 `@/services/transportService` 可用
+export {
+  cleanBaseUrl,
+  createHeaders,
+  isMixedContent,
+  isStaleTokenError,
+  postToTarget,
+  STALE_TOKEN_HINT,
+} from '@/services/targetClient'
 
 /**
  * 传送编排可选参数（超时与进度回调），未指定时使用安全默认值
@@ -333,7 +344,7 @@ export function normalizePath(pathStr?: string): string {
   if (!pathStr) return '/'
   let clean = pathStr.trim().replace(/\\/g, '/')
   if (!clean.startsWith('/')) {
-    clean = '/' + clean
+    clean = `/${clean}`
   }
   clean = clean.replace(/\/+/g, '/')
   if (clean.length > 1 && clean.endsWith('/')) {
@@ -386,14 +397,18 @@ export async function ensureTargetPathExists(
 ): Promise<TargetPathInfo> {
   const normalized = normalizePath(targetPath)
   if (normalized === '/') {
-    return { hpath: '/', targetID: notebookId, importToPath: '/' }
+    return {
+      hpath: '/',
+      targetID: notebookId,
+      importToPath: '/',
+    }
   }
 
   const parts = normalized.split('/').filter(Boolean)
   let currentPath = ''
 
   for (const part of parts) {
-    currentPath += '/' + part
+    currentPath += `/${part}`
 
     // 1. 检查目标路径在目标实例中是否存在
     const existingIds = await queryTargetIdsByHPath(baseUrl, token, notebookId, currentPath)
@@ -415,7 +430,7 @@ export async function ensureTargetPathExists(
       const createdOk = createRes.ok && createRes.data?.code === 0 && !!createRes.data?.data
       if (createdOk && currentPath === normalized) {
         // 稍作缓冲，确保目标实例内核完成新建文档的底层事务
-        await new Promise(resolve => setTimeout(resolve, 100))
+        await new Promise((resolve) => setTimeout(resolve, 100))
         return {
           hpath: normalized,
           targetID: createRes.data.data,
@@ -472,7 +487,11 @@ export async function ensureTargetPathExists(
     }
   }
 
-  return { hpath: normalized, targetID: notebookId, importToPath }
+  return {
+    hpath: normalized,
+    targetID: notebookId,
+    importToPath,
+  }
 }
 
 /**
@@ -590,7 +609,7 @@ async function pollImportedDocNode(
       console.warn('轮询目标端导入文档异常:', e)
     }
 
-    await new Promise(resolve => setTimeout(resolve, intervalMs))
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
   }
 
   throw new Error(`目标实例导入《${title}》后建立索引超时（超过 ${timeoutMs / 1000} 秒未检索到新文档节点）`)
@@ -658,10 +677,10 @@ async function pollMovedDocHPath(
   const startTime = Date.now()
   while (Date.now() - startTime < timeoutMs) {
     const hpath = await getTargetDocHPath(baseUrl, token, docId)
-    if (hpath && hpath.startsWith(targetHPath + '/')) {
+    if (hpath && hpath.startsWith(`${targetHPath}/`)) {
       return hpath
     }
-    await new Promise(resolve => setTimeout(resolve, intervalMs))
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
   }
   return ''
 }
@@ -802,7 +821,7 @@ export async function transportDoc(
 
   // 若目标保存位置不是根节点（即 targetID !== targetNotebookId），且尚未在该目标路径下，执行移动
   if (targetInfo.targetID && targetInfo.targetID !== config.targetNotebookId) {
-    const alreadyInTarget = finalDocHPath.startsWith(targetInfo.hpath + '/')
+    const alreadyInTarget = finalDocHPath.startsWith(`${targetInfo.hpath}/`)
     if (!alreadyInTarget) {
       await moveDocsByID(cleanUrl, config.apiToken, [importedNode.id], targetInfo.targetID)
 
@@ -907,7 +926,7 @@ export async function transportDocs(
     } else {
       options?.onProgress?.('[传送门] 正在甄别上次批量导入结果...')
       const probeTitles = [...existingIdsMap.keys()]
-      const probes = await Promise.allSettled(probeTitles.map(title =>
+      const probes = await Promise.allSettled(probeTitles.map((title) =>
         pollImportedDocNode(
           cleanUrl,
           config.apiToken,
@@ -918,7 +937,7 @@ export async function transportDocs(
           options?.pollIntervalMs ?? 200,
         ),
       ))
-      if (probes.some(p => p.status === 'fulfilled')) {
+      if (probes.some((p) => p.status === 'fulfilled')) {
         attempt.phase = 'uploaded'
         needImport = false
       } else {
@@ -946,7 +965,11 @@ export async function transportDocs(
 
     // 3. 上传至目标实例的 /api/import/importSY（支持 Mixed Content 自动代理与 CORS 降级）
     if (!attempt) {
-      attempt = { phase: 'uploading', excludeIdsMap: existingIdsMap, timestamp: Date.now() }
+      attempt = {
+        phase: 'uploading',
+        excludeIdsMap: existingIdsMap,
+        timestamp: Date.now(),
+      }
       importAttempts.set(attemptKey, attempt)
     }
     try {
@@ -991,7 +1014,7 @@ export async function transportDocs(
         )
         locatedCount += 1
         // 已处于目标路径下的（重试前已移动成功）不再重复移动
-        if (targetInfo.hpath === '/' || !node.hpath.startsWith(targetInfo.hpath + '/')) {
+        if (targetInfo.hpath === '/' || !node.hpath.startsWith(`${targetInfo.hpath}/`)) {
           targetDocIdsToMove.push(node.id)
         }
         // 记录已找到的 ID，防止批量中有同名文档时重复匹配
@@ -1008,7 +1031,7 @@ export async function transportDocs(
     }
 
     if (pollFailures.length > 0) {
-      const failedDesc = pollFailures.map(t => `《${t}》`).join('、')
+      const failedDesc = pollFailures.map((t) => `《${t}》`).join('、')
       if (pollFailures.length === validTitles.length) {
         // 全部定位失败：文档滞留在目标笔记本根目录，保留记录交由重试重新定位
         throw new Error(`批量传送的文档全部定位失败（${failedDesc}），文档可能仍位于目标笔记本根目录，请稍后重试`)

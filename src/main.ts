@@ -1,7 +1,11 @@
-import { createApp } from 'vue'
-import { Dialog, getFrontend, Plugin } from 'siyuan'
-import SettingDialog from './components/SettingDialog.vue'
 import type { TargetInstanceConfig } from './types/transport'
+import {
+  Dialog,
+  getFrontend,
+  Plugin,
+} from 'siyuan'
+import { createApp } from 'vue'
+import SettingDialog from './components/SettingDialog.vue'
 
 let pluginInstance: Plugin | null = null
 let activeSettingDialog: Dialog | null = null

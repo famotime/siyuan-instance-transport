@@ -83,7 +83,12 @@ export function resolveActiveDocIdFromDomDetailed(): ActiveDocResolution | undef
   // 1. 高置信度：激活窗口/焦点 Tab 范围内的 protyle
   for (const selector of FOCUSED_SELECTORS) {
     const id = extractFirstRootId(selector)
-    if (id) return { docId: id, fromFallback: false }
+    if (id) {
+      return {
+        docId: id,
+        fromFallback: false,
+      }
+    }
   }
 
   // 2. 低优先级兜底（焦点不明确，可能是非当前窗口的文档，调用方应确认）：
@@ -94,7 +99,12 @@ export function resolveActiveDocIdFromDomDetailed(): ActiveDocResolution | undef
     ?? document.querySelector('.protyle-breadcrumb__bar .protyle-breadcrumb__item[data-node-id]')?.getAttribute('data-node-id')
     ?? document.querySelector('[data-doc-id]')?.getAttribute('data-doc-id')
     ?? undefined
-  if (fallbackId) return { docId: fallbackId, fromFallback: true }
+  if (fallbackId) {
+    return {
+      docId: fallbackId,
+      fromFallback: true,
+    }
+  }
 
   return undefined
 }
@@ -113,7 +123,10 @@ export function resolveActiveDocIdFromDom(): string | undefined {
 export function resolveActiveDocIdDetailed(context?: ICommandContext): ActiveDocResolution | undefined {
   // 1. 尝试从快捷键或菜单命令上下文获取（高置信度）
   if (context?.protyle?.block?.rootID) {
-    return { docId: context.protyle.block.rootID, fromFallback: false }
+    return {
+      docId: context.protyle.block.rootID,
+      fromFallback: false,
+    }
   }
   return resolveActiveDocIdFromDomDetailed()
 }

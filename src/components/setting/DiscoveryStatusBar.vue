@@ -1,15 +1,30 @@
 <template>
   <div class="discovery-status-bar">
     <div class="discovery-status-info">
-      <span v-if="discovering" class="quick-label">🔍 正在探测实例...</span>
-      <span v-else-if="!hasTriggeredDiscovery" class="quick-label">
+      <span
+        v-if="discovering"
+        class="quick-label"
+      >🔍 正在探测实例...</span>
+      <span
+        v-else-if="!hasTriggeredDiscovery"
+        class="quick-label"
+      >
         {{ targetUrl ? `当前目标: ${targetUrl}` : '请点击重新探测' }}
       </span>
-      <span v-else-if="instances.length === 0" class="quick-label">未探测到可用实例</span>
-      <span v-else-if="instances.length === 1" class="quick-label">
+      <span
+        v-else-if="instances.length === 0"
+        class="quick-label"
+      >未探测到可用实例</span>
+      <span
+        v-else-if="instances.length === 1"
+        class="quick-label"
+      >
         已自动选定: {{ instances[0].url }}{{ instances[0].version ? ` (v${instances[0].version})` : '' }}
       </span>
-      <span v-else class="quick-label">
+      <span
+        v-else
+        class="quick-label"
+      >
         已发现 {{ instances.length }} 个可用实例
       </span>
     </div>
@@ -29,8 +44,11 @@
         height="13"
         fill="currentColor"
       >
-        <path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41zm-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9z"/>
-        <path fill-rule="evenodd" d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z"/>
+        <path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41zm-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9z" />
+        <path
+          fill-rule="evenodd"
+          d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z"
+        />
       </svg>
       <span>{{ discovering ? '探测中...' : '重新探测' }}</span>
     </button>
