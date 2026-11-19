@@ -46,6 +46,8 @@ export interface TransportOptions {
   pollIntervalMs?: number
   /** 重试时甄别上次导入结果的短轮询超时毫秒数，默认 3000 */
   recoverTimeoutMs?: number
+  /** 移动文档后轮询验证最新 hpath 的超时毫秒数，默认 2000 */
+  movePollTimeoutMs?: number
   /** 批量传送进度回调（文本将原地更新到进度消息） */
   onProgress?: (text: string) => void
 }
@@ -640,6 +642,31 @@ async function getTargetDocHPath(
 }
 
 /**
+ * 移动文档后轮询获取最新 hpath（替代固定 sleep 的时序赌注，SM-17）
+ *
+ * 首次读取不带等待（索引已就绪时立即返回）；hpath 尚未反映目标路径时
+ * 按间隔重试直至超时，超时返回空串由调用方退回伪造路径兜底
+ */
+async function pollMovedDocHPath(
+  baseUrl: string,
+  token: string | undefined,
+  docId: string,
+  targetHPath: string,
+  timeoutMs: number,
+  intervalMs: number,
+): Promise<string> {
+  const startTime = Date.now()
+  while (Date.now() - startTime < timeoutMs) {
+    const hpath = await getTargetDocHPath(baseUrl, token, docId)
+    if (hpath && hpath.startsWith(targetHPath + '/')) {
+      return hpath
+    }
+    await new Promise(resolve => setTimeout(resolve, intervalMs))
+  }
+  return ''
+}
+
+/**
  * 传送单篇文档到目标实例
  * 返回传送的文档在目标实例中的完整人类可读路径 hpath
  *
@@ -778,9 +805,16 @@ export async function transportDoc(
     const alreadyInTarget = finalDocHPath.startsWith(targetInfo.hpath + '/')
     if (!alreadyInTarget) {
       await moveDocsByID(cleanUrl, config.apiToken, [importedNode.id], targetInfo.targetID)
-      await new Promise(resolve => setTimeout(resolve, 150))
 
-      const updatedHPath = await getTargetDocHPath(cleanUrl, config.apiToken, importedNode.id)
+      // 轮询验证移动结果，不再依赖固定 sleep 的时序赌注（SM-17）
+      const updatedHPath = await pollMovedDocHPath(
+        cleanUrl,
+        config.apiToken,
+        importedNode.id,
+        targetInfo.hpath,
+        options?.movePollTimeoutMs ?? 2000,
+        options?.pollIntervalMs ?? 200,
+      )
       if (updatedHPath) {
         finalDocHPath = updatedHPath
       } else {

@@ -960,6 +960,83 @@ describe('TransportService 传送编排幂等恢复（阶段状态机）', () =>
   })
 })
 
+describe('TransportService 移动结果轮询验证（SM-17）', () => {
+  function stubMovePollScenario() {
+    mockedKernelPost.mockImplementation(async (url: string) => {
+      if (url === URLS.exportSY) {
+        return kernelOk({ zip: 'http://127.0.0.1:6806/tmp/export-doc1.zip' })
+      }
+      return kernelOk(null, -1, `unexpected kernel call: ${url}`)
+    })
+    return stubFetch((url, body) => {
+      if (url.includes(URLS.getIDs)) return kernelOk(['idA'])
+      if (url.includes(URLS.sql)) {
+        const stmt = typeof body?.stmt === 'string' ? body.stmt : ''
+        if (stmt.includes('ORDER BY updated')) {
+          return kernelOk([docRow('new1', '/T1', 'T1')])
+        }
+        return kernelOk([])
+      }
+      if (url.includes(URLS.importSY)) return kernelOk(null)
+      if (url.includes(URLS.moveDocs)) return kernelOk(null)
+      if (url.includes(URLS.getHPathByID)) return kernelOk('/A/T1')
+      if (url.includes(URLS.reloadTree) || url.includes(URLS.pushMsg)) return kernelOk(null)
+      if (url.includes('/tmp/export')) return zipResponse()
+      return kernelOk(null, -1, `unexpected fetch: ${url}`)
+    })
+  }
+
+  it('移动后 hpath 未立即反映目标路径时轮询直至更新', async () => {
+    stubMovePollScenario()
+    // 前两次 getHPathByID 仍返回旧位置（索引未更新），随后反映移动结果
+    let getHPathCalls = 0
+    const fetchMock = vi.mocked(globalThis.fetch)
+    const prevImpl = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.includes(URLS.getHPathByID)) {
+        getHPathCalls += 1
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+        const path = getHPathCalls <= 2 ? '/T1' : '/A/T1'
+        return { ok: true, status: 200, json: async () => ({ code: 0, msg: '', data: path, body: body }) }
+      }
+      return prevImpl(input, init)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A' }), {
+      movePollTimeoutMs: 300,
+      pollIntervalMs: 10,
+    })
+
+    expect(hpath).toBe('/A/T1')
+    expect(getHPathCalls).toBeGreaterThanOrEqual(3)
+  })
+
+  it('轮询超时仍未更新时退回伪造路径兜底', async () => {
+    stubMovePollScenario()
+    const fetchMock = vi.mocked(globalThis.fetch)
+    const prevImpl = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.includes(URLS.getHPathByID)) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, msg: '', data: '/stale-position' }) }
+      }
+      return prevImpl(input, init)
+    })
+
+    const hpath = await TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A' }), {
+      movePollTimeoutMs: 80,
+      pollIntervalMs: 10,
+    })
+
+    // 超时兜底：目标路径 + 文档标题
+    expect(hpath).toBe('/A/T1')
+    // 确实执行了多轮轮询而非单次读取
+    const pollCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes(URLS.getHPathByID))
+    expect(pollCalls.length).toBeGreaterThan(2)
+  })
+})
+
 describe('TransportService 目标路径创建竞态（TOCTOU 兜底）', () => {
   it('createDocWithMd 报已存在时重查命中视为并发方已创建，编排继续', async () => {
     mockedKernelPost.mockImplementation(async (url: string) => {
