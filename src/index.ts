@@ -53,6 +53,8 @@ export default class InstanceTransportPlugin extends Plugin {
   public config: TargetInstanceConfig = { ...DEFAULT_CONFIG }
   /** 配置更新监听回调（用于同步已打开的设置面板） */
   public onConfigUpdated?: (config: TargetInstanceConfig) => void
+  /** 插件卸载标志：阻止启动静默探测等异步续体在卸载后写入配置 */
+  private isUnloaded = false
 
   async onload() {
     // 1. 注册专属图标
@@ -140,6 +142,35 @@ export default class InstanceTransportPlugin extends Plugin {
 
   async onLayoutReady() {
     console.log(`[${this.name}] Portal (Instance Transport) Plugin is ready.`)
+    if (this.config.autoDetect && this.config.targetUrl) {
+      void this.ensureTargetReachableOnReady()
+    }
+  }
+
+  /**
+   * 启动时静默检查目标实例是否可达；
+   * 若端口已失效（如目标思源重启换了动态端口），后台自动重探测并更新配置，
+   * 避免用户首次发送时必然撞上旧端口。
+   */
+  private async ensureTargetReachableOnReady(): Promise<void> {
+    const initialUrl = this.config.targetUrl
+    if (!initialUrl || !this.config.autoDetect || this.isUnloaded) {
+      return
+    }
+    try {
+      const alive = await TransportService.checkIsSiyuanInstance(initialUrl, 800)
+      if (alive || this.isUnloaded) {
+        return
+      }
+      // 探测期间用户若已手动变更目标地址或关闭自动探测，不再覆盖
+      if (!this.config.autoDetect || this.config.targetUrl !== initialUrl) {
+        return
+      }
+      console.log(`[传送门] 启动检测发现原目标实例 (${initialUrl}) 不可达，后台自动重新探测...`)
+      await this.redetectAndUpdateTarget()
+    } catch (e) {
+      console.warn('[传送门] 启动静默探测异常:', e)
+    }
   }
 
   /**
@@ -151,6 +182,7 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   onunload() {
+    this.isUnloaded = true
     console.log(`[${this.name}] unloaded.`)
   }
 
@@ -343,6 +375,9 @@ export default class InstanceTransportPlugin extends Plugin {
               nextConfig.targetNotebookName = notebooks[0].name
             }
 
+            if (this.isUnloaded) {
+              return false
+            }
             await this.savePluginConfig(nextConfig, true)
 
             // 目标笔记本被调整时明确告知，不再静默改变传送去向

@@ -1218,4 +1218,15 @@ describe('transportService 目标路径创建竞态（TOCTOU 兜底）', () => {
       TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/A' })),
     ).rejects.toThrow('在目标实例创建层次化文档 [/A] 失败: disk full')
   })
+
+  it('createDocWithMd 返回 status 0（无法连接目标实例）时抛出连接性错误而非 HTTP 0', async () => {
+    mockedKernelPost.mockResolvedValue(kernelOk(null, -1, 'connect refused'))
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    }))
+
+    await expect(
+      TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/传送目录' })),
+    ).rejects.toThrow('无法连接至目标实例 (http://127.0.0.1:6806)')
+  })
 })

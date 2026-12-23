@@ -719,4 +719,66 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
       notebooksSpy.mockRestore()
     }
   })
+
+  it('onLayoutReady：autoDetect 开启且原地址仍存活时，不触发全量重探测', async () => {
+    const plugin = await makePlugin(makeConfig({
+      autoDetect: true,
+      targetUrl: 'http://127.0.0.1:6806',
+    }))
+    const checkSpy = vi.spyOn(TransportService, 'checkIsSiyuanInstance').mockResolvedValue({
+      url: 'http://127.0.0.1:6806',
+      needToken: false,
+      isLocal: true,
+    })
+    const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances')
+
+    try {
+      await plugin.onLayoutReady()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(checkSpy).toHaveBeenCalledWith('http://127.0.0.1:6806', 800)
+      expect(discoverSpy).not.toHaveBeenCalled()
+    } finally {
+      checkSpy.mockRestore()
+      discoverSpy.mockRestore()
+    }
+  })
+
+  it('onLayoutReady：autoDetect 开启且原地址不可达时，后台自动探测并更新端口', async () => {
+    const plugin = await makePlugin(makeConfig({
+      autoDetect: true,
+      targetUrl: 'http://127.0.0.1:8597',
+    }))
+    const checkSpy = vi.spyOn(TransportService, 'checkIsSiyuanInstance').mockResolvedValue(null)
+    const discoverSpy = vi.spyOn(TransportService, 'autoDiscoverInstances').mockResolvedValue([
+      {
+        url: 'http://127.0.0.1:8538',
+        needToken: true,
+        isLocal: true,
+      },
+    ])
+    const notebooksSpy = vi.spyOn(TransportService, 'fetchTargetNotebooks').mockResolvedValue([
+      {
+        id: 'nb1',
+        name: '笔记一',
+        closed: false,
+      },
+    ])
+
+    try {
+      await plugin.onLayoutReady()
+      // 等待后台 promise 链执行完毕
+      await vi.waitFor(() => {
+        expect(plugin.config.targetUrl).toBe('http://127.0.0.1:8538')
+      })
+
+      expect(checkSpy).toHaveBeenCalledWith('http://127.0.0.1:8597', 800)
+      expect(discoverSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      checkSpy.mockRestore()
+      discoverSpy.mockRestore()
+      notebooksSpy.mockRestore()
+    }
+  })
 })

@@ -437,6 +437,11 @@ export async function ensureTargetPathExists(
       }
 
       if (!createdOk) {
+        // status 0 表示请求未到达目标端（连接被拒/超时/代理不可达），
+        // 直接报连接性错误，避免误导为“创建层次化文档失败: HTTP 0”
+        if (!createRes.ok && createRes.status === 0) {
+          throw new Error(`无法连接至目标实例 (${cleanBaseUrl(baseUrl)})，请确认目标实例已启动且端口正确`)
+        }
         // 并发创建竞态（TOCTOU）兜底：内核 createDocWithMd 对已存在路径直接报错
         // （检查与创建非原子，另一传送流程可能已抢建该层级）。创建失败时重查一次，
         // 命中则视为已被并发方创建，继续后续层级；仍未命中才按失败抛出
