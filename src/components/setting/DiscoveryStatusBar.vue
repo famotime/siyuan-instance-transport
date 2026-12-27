@@ -4,28 +4,30 @@
       <span
         v-if="discovering"
         class="quick-label"
-      >🔍 正在探测实例...</span>
+      >{{ t('discoveryScanning') }}</span>
       <span
         v-else-if="!hasTriggeredDiscovery"
         class="quick-label"
       >
-        {{ targetUrl ? `当前目标: ${targetUrl}` : '请点击重新探测' }}
+        {{ targetUrl ? t('discoveryCurrentTarget', { url: targetUrl }) : t('discoveryClickToScan') }}
       </span>
       <span
         v-else-if="instances.length === 0"
         class="quick-label"
-      >未探测到可用实例</span>
+      >{{ t('discoveryNone') }}</span>
       <span
         v-else-if="instances.length === 1"
         class="quick-label"
       >
-        已自动选定: {{ instances[0].url }}{{ instances[0].version ? ` (v${instances[0].version})` : '' }}
+        {{ t('discoverySingle', {
+          url: instances[0].url, version: instances[0].version ? ` (v${instances[0].version})` : '',
+        }) }}
       </span>
       <span
         v-else
         class="quick-label"
       >
-        已发现 {{ instances.length }} 个可用实例
+        {{ t('discoveryMultiple', { count: instances.length }) }}
       </span>
     </div>
 
@@ -34,7 +36,7 @@
       class="b3-button discovery-btn"
       :class="{ 'is-discovering': discovering }"
       :disabled="discovering"
-      title="重新扫描局域网及本机可用的思源实例"
+      :title="t('discoveryBtnTitle')"
       @click="$emit('refresh')"
     >
       <svg
@@ -50,13 +52,14 @@
           d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z"
         />
       </svg>
-      <span>{{ discovering ? '探测中...' : '重新探测' }}</span>
+      <span>{{ discovering ? t('discoveryBtnLoading') : t('discoveryBtnRefresh') }}</span>
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { DiscoveredInstance } from '@/types/transport'
+import { t } from '@/utils/i18n'
 
 defineProps<{
   /** 探测进行中 */

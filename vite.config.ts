@@ -64,6 +64,10 @@ export default defineConfig(({
             src: "./README*.md",
             dest: "./",
           },
+          {
+            src: "./i18n/*.json",
+            dest: "./i18n",
+          },
           ...(iconFile
             ? [{
                 src: iconFile,

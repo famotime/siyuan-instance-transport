@@ -11,6 +11,10 @@ import {
 import { createApp } from 'vue'
 import AttributeViewConflictDialog from './components/AttributeViewConflictDialog.vue'
 import SettingDialog from './components/SettingDialog.vue'
+import {
+  setI18nSource,
+  t,
+} from './utils/i18n'
 
 let pluginInstance: Plugin | null = null
 let activeSettingDialog: Dialog | null = null
@@ -18,6 +22,7 @@ let activeVueApp: any = null
 
 export function setPlugin(plugin: Plugin): void {
   pluginInstance = plugin
+  setI18nSource(plugin?.i18n)
 }
 
 export function getPlugin(): Plugin {
@@ -49,7 +54,7 @@ export function openSettingDialog(
 
   // 关键修复：通过 content 参数传入挂载元素，思源笔记会将该节点渲染在 .b3-dialog__container > .b3-dialog__body 内部
   const dialog = new Dialog({
-    title: '传送门设置',
+    title: t('settingDialogTitle'),
     content: `<div id="${mountId}"></div>`,
     width: isMobile ? '92vw' : '580px',
     destroyCallback: () => {
@@ -103,7 +108,7 @@ export function openAttributeViewConflictDialog(
     }
 
     const dialog = new Dialog({
-      title: '传送门：检测到重复数据库',
+      title: t('avConflictDialogTitle'),
       content: `<div id="${mountId}"></div>`,
       width: isMobile ? '94vw' : '640px',
       destroyCallback: () => {

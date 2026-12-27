@@ -34,6 +34,10 @@ import {
 } from '@/services/transportService'
 import { DEFAULT_CONFIG } from '@/types/transport'
 import { resolveActiveDocIdDetailed } from '@/utils/activeDoc'
+import {
+  setI18nSource,
+  t,
+} from '@/utils/i18n'
 import { escapeSqlLiteral } from '@/utils/sql'
 
 // 注册插件专属 SVG 图标（支持自适应主题）
@@ -69,6 +73,8 @@ export default class InstanceTransportPlugin extends Plugin {
   private isUnloaded = false
 
   async onload() {
+    setI18nSource(this.i18n)
+
     // 1. 注册专属图标
     this.addIcons(TRANSPORT_ICON_SVG)
 
@@ -85,7 +91,7 @@ export default class InstanceTransportPlugin extends Plugin {
         const item = detail.items[0]
         detail.menu.addItem({
           icon: 'iconInstanceTransport',
-          label: `传送门：传送至${instanceName}`,
+          label: t('menuTransportTo', { name: instanceName }),
           click: async () => {
             await this.handleTransportDoc(item.id)
           },
@@ -96,7 +102,10 @@ export default class InstanceTransportPlugin extends Plugin {
         const docIds = detail.items.map((it: any) => it.id).filter(Boolean)
         detail.menu.addItem({
           icon: 'iconInstanceTransport',
-          label: `传送门：批量传送至${instanceName} (${docIds.length} 篇)`,
+          label: t('menuBatchTransportTo', {
+            name: instanceName,
+            count: docIds.length,
+          }),
           click: async () => {
             await this.handleTransportDocs(docIds)
           },
@@ -110,7 +119,7 @@ export default class InstanceTransportPlugin extends Plugin {
       if (docId) {
         detail.menu.addItem({
           icon: 'iconInstanceTransport',
-          label: `传送门：传送至${this.getTargetName()}`,
+          label: t('menuTransportTo', { name: this.getTargetName() }),
           click: async () => {
             await this.handleTransportDoc(docId)
           },
@@ -123,7 +132,7 @@ export default class InstanceTransportPlugin extends Plugin {
       if (docId) {
         detail.menu.addItem({
           icon: 'iconInstanceTransport',
-          label: `传送门：传送至${this.getTargetName()}`,
+          label: t('menuTransportTo', { name: this.getTargetName() }),
           click: async () => {
             await this.handleTransportDoc(docId)
           },
@@ -134,7 +143,7 @@ export default class InstanceTransportPlugin extends Plugin {
     // 5. 注册快捷键命令：传送当前打开的文档
     this.addCommand({
       langKey: 'transportCurrentDoc',
-      langText: '传送门：传送当前文档至目标实例',
+      langText: t('transportCurrentDoc'),
       hotkey: '⌥⇧T',
       execute: async (context: ICommandContext) => {
         await this.transportCurrentDoc(context)
@@ -145,7 +154,7 @@ export default class InstanceTransportPlugin extends Plugin {
     this.addTopBar({
       id: 'instance-transport-topbar',
       icon: 'iconInstanceTransport',
-      title: '传送门',
+      title: t('pluginName'),
       callback: () => {
         this.transportCurrentDoc()
       },
@@ -205,7 +214,7 @@ export default class InstanceTransportPlugin extends Plugin {
    * 获取目标实例显示名称（默认为 '目标实例'）
    */
   public getTargetName(): string {
-    return (this.config.targetName && this.config.targetName.trim()) || '目标实例'
+    return (this.config.targetName && this.config.targetName.trim()) || t('defaultTargetName')
   }
 
   /**
@@ -244,7 +253,7 @@ export default class InstanceTransportPlugin extends Plugin {
    * 先落盘成功再更新内存：saveData 失败时保持内存配置不变，
    * 避免内存与磁盘分叉后编排层读到未持久化的状态。
    */
-  public async savePluginConfig(newConfig: TargetInstanceConfig, silent = false) {
+  public async savePluginConfig(newConfig: TargetInstanceConfig, _silent = false) {
     const nextConfig: TargetInstanceConfig = {
       ...newConfig,
       revision: Date.now(),
@@ -253,9 +262,6 @@ export default class InstanceTransportPlugin extends Plugin {
     this.config = nextConfig
     if (this.onConfigUpdated) {
       this.onConfigUpdated(this.config)
-    }
-    if (!silent) {
-      showMessage('传送门配置已保存！', 3000, 'info')
     }
   }
 
@@ -278,7 +284,7 @@ export default class InstanceTransportPlugin extends Plugin {
     const resolution = resolveActiveDocIdDetailed(context)
 
     if (!resolution) {
-      showMessage('未检测到当前活动的文档编辑器', 3000, 'info')
+      showMessage(t('noActiveDoc'), 3000, 'info')
       return
     }
 
@@ -286,14 +292,14 @@ export default class InstanceTransportPlugin extends Plugin {
       const docTitle = await this.getDocTitle(resolution.docId)
       const confirmed = await new Promise<boolean>((resolve) => {
         confirm(
-          '传送门：确认传送目标',
-          `当前未能定位明确的焦点窗口，解析到的文档为《${docTitle}》。\n是否传送该文档至目标实例？`,
+          t('confirmTargetTitle'),
+          t('confirmTargetBody', { title: docTitle }),
           () => resolve(true),
           () => resolve(false),
         )
       })
       if (!confirmed) {
-        showMessage('已取消传送', 3000, 'info')
+        showMessage(t('transportCancelled'), 3000, 'info')
         return
       }
     }
@@ -310,12 +316,12 @@ export default class InstanceTransportPlugin extends Plugin {
         stmt: `SELECT content FROM blocks WHERE id = '${escapeSqlLiteral(docId)}' LIMIT 1`,
       })
       if (sqlRes.code === 0 && sqlRes.data && sqlRes.data.length > 0) {
-        return sqlRes.data[0].content || '未命名文档'
+        return sqlRes.data[0].content || t('untitledDoc')
       }
     } catch (e) {
       console.error('获取文档标题失败:', e)
     }
-    return '未命名文档'
+    return t('untitledDoc')
   }
 
   /**
@@ -387,7 +393,7 @@ export default class InstanceTransportPlugin extends Plugin {
 
             // 目标笔记本被调整时明确告知，不再静默改变传送去向
             if (notebookSwitched) {
-              showMessage(`[传送门] 目标实例中未找到原笔记本，已切换为「${nextConfig.targetNotebookName}」，请稍后在设置中确认`, 6000, 'info')
+              showMessage(t('notebookSwitchedTip', { name: nextConfig.targetNotebookName }), 6000, 'info')
             }
             return true
           }
@@ -415,18 +421,21 @@ export default class InstanceTransportPlugin extends Plugin {
       }
 
       console.warn('[传送门] 首次发送不成功，尝试自动重新探测目标实例并重发:', firstErr)
-      showMessage('[传送门] 首次发送未成功，正在自动重新探测目标实例...', 4000, 'info')
+      showMessage(t('autoRedetecting'), 4000, 'info')
 
       const targetUrlBefore = this.config.targetUrl
       const redetected = await this.redetectAndUpdateTarget()
       if (!redetected) {
-        throw new Error(`首次发送失败，且自动重新探测可用实例未成功 (${firstErr.message || firstErr})`)
+        throw new Error(t('autoRedetectFailed', { error: firstErr.message || firstErr }))
       }
 
       // 目标实例被切换时明确标注来源，让用户知晓文档实际送往何处
       const urlSwitched = this.config.targetUrl !== targetUrlBefore
       showMessage(
-        `[传送门] 已更新目标实例为 ${this.config.targetUrl}${urlSwitched ? `（已从 ${targetUrlBefore} 切换）` : ''}，正在重试发送...`,
+        t('autoRedetectRetrying', {
+          url: this.config.targetUrl,
+          suffix: urlSwitched ? t('autoRedetectSwitchedFrom', { url: targetUrlBefore }) : '',
+        }),
         4000,
         'info',
       )
@@ -438,7 +447,7 @@ export default class InstanceTransportPlugin extends Plugin {
    * 初始目标位置展示文案（笔记本 + 保存路径，用于传送进行中的提示）
    */
   private getInitialTargetLocation(): string {
-    const targetNotebook = this.config.targetNotebookName || '默认笔记本'
+    const targetNotebook = this.config.targetNotebookName || t('defaultNotebook')
     const targetPath = TransportService.normalizePath(this.config.targetPath)
     return targetPath === '/' ? targetNotebook : `${targetNotebook}${targetPath}`
   }
@@ -480,7 +489,14 @@ export default class InstanceTransportPlugin extends Plugin {
       showMessage(successText(finalHPath), 6000, 'info')
     } catch (err: any) {
       console.error(`${errorLogLabel}:`, err)
-      showMessage(`✗ [传送门] ${errorMessageLabel}: ${err.message || err}`, 6000, 'error')
+      showMessage(
+        t('errorToast', {
+          label: errorMessageLabel,
+          error: err.message || err,
+        }),
+        6000,
+        'error',
+      )
     } finally {
       clearTimeout(progressSafetyTimer)
       hideMessage(progressMessageId)
@@ -500,17 +516,17 @@ export default class InstanceTransportPlugin extends Plugin {
       if (!overwriteSummary) return ''
       const parts: string[] = []
       if (overwriteSummary.overwrittenCount > 0) {
-        parts.push(`覆盖 ${overwriteSummary.overwrittenCount} 个数据库`)
+        parts.push(t('avSummaryOverwritten', { count: overwriteSummary.overwrittenCount }))
       }
       if (overwriteSummary.copiedCount > 0) {
-        parts.push(`复制 ${overwriteSummary.copiedCount} 个数据库`)
+        parts.push(t('avSummaryCopied', { count: overwriteSummary.copiedCount }))
       }
       if (overwriteSummary.backupPaths.length > 0) {
-        parts.push(`已生成 ${overwriteSummary.backupPaths.length} 份本地备份`)
+        parts.push(t('avSummaryBackups', { count: overwriteSummary.backupPaths.length }))
       }
-      let suffix = parts.length ? `\n数据库处理：${parts.join('，')}` : ''
+      let suffix = parts.length ? t('avSummaryPrefix', { parts: parts.join('，') }) : ''
       if (overwriteSummary.warnings.length > 0) {
-        suffix += `\n注意：${overwriteSummary.warnings.join('；')}`
+        suffix += t('avSummaryWarningPrefix', { warnings: overwriteSummary.warnings.join('；') })
       }
       return suffix
     }
@@ -529,14 +545,14 @@ export default class InstanceTransportPlugin extends Plugin {
     } catch (err: any) {
       const continueAsCopy = await new Promise<boolean>((resolve) => {
         confirm(
-          '传送门：数据库冲突检测失败',
-          `检测目标实例中的重复数据库时出错：${err?.message || err}\n是否仍以「复制数据库发送」方式继续传送？`,
+          t('avConflictDetectFailedTitle'),
+          t('avConflictDetectFailedBody', { error: err?.message || err }),
           () => resolve(true),
           () => resolve(false),
         )
       })
       if (!continueAsCopy) {
-        showMessage('已取消传送', 3000, 'info')
+        showMessage(t('transportCancelled'), 3000, 'info')
         return {
           cancelled: true,
           getSummarySuffix,
@@ -557,7 +573,7 @@ export default class InstanceTransportPlugin extends Plugin {
 
     const resolutions: AttributeViewResolutionMap | null = await openAttributeViewConflictDialog(conflicts)
     if (!resolutions) {
-      showMessage('已取消传送', 3000, 'info')
+      showMessage(t('transportCancelled'), 3000, 'info')
       return {
         cancelled: true,
         getSummarySuffix,
@@ -608,7 +624,11 @@ export default class InstanceTransportPlugin extends Plugin {
 
     const docTitle = await this.getDocTitle(docId)
     await this.runTransportFlow({
-      progressText: `[传送门] 正在传送《${docTitle}》至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
+      progressText: t('progressSingle', {
+        title: docTitle,
+        target: this.getTargetName(),
+        location: this.getInitialTargetLocation(),
+      }),
       action: () =>
         TransportService.transportDoc(
           docId,
@@ -618,9 +638,15 @@ export default class InstanceTransportPlugin extends Plugin {
         ),
       // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置与数据库覆盖摘要
       successText: (finalHPath) =>
-        `✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}${avPlan.getSummarySuffix()}`,
+        t('successSingle', {
+          title: docTitle,
+          target: this.getTargetName(),
+          notebook: this.config.targetNotebookName || t('defaultNotebook'),
+          path: finalHPath,
+          avSummary: avPlan.getSummarySuffix(),
+        }),
       errorLogLabel: '传送文档出错',
-      errorMessageLabel: '传送失败',
+      errorMessageLabel: t('errorSingleLabel'),
     })
   }
 
@@ -638,16 +664,26 @@ export default class InstanceTransportPlugin extends Plugin {
     }
 
     await this.runTransportFlow({
-      progressText: `[传送门] 正在批量传送 ${docIds.length} 篇文档至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
+      progressText: t('progressBatch', {
+        count: docIds.length,
+        target: this.getTargetName(),
+        location: this.getInitialTargetLocation(),
+      }),
       action: (onProgress) =>
         TransportService.transportDocs(docIds, this.config, {
           onProgress,
           ...(avPlan.onAfterImport ? { onAfterImport: avPlan.onAfterImport } : {}),
         }),
       successText: (finalHPath) =>
-        `✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}${avPlan.getSummarySuffix()}`,
+        t('successBatch', {
+          count: docIds.length,
+          target: this.getTargetName(),
+          notebook: this.config.targetNotebookName || t('defaultNotebook'),
+          path: finalHPath,
+          avSummary: avPlan.getSummarySuffix(),
+        }),
       errorLogLabel: '批量传送文档出错',
-      errorMessageLabel: '批量传送失败',
+      errorMessageLabel: t('errorBatchLabel'),
     })
   }
 
@@ -656,7 +692,7 @@ export default class InstanceTransportPlugin extends Plugin {
    */
   private checkConfigured(): boolean {
     if (!this.config.targetUrl || !this.config.targetNotebookId) {
-      showMessage('传送门尚未完成设置，请先配置目标实例地址及目标笔记本', 5000, 'error')
+      showMessage(t('notConfigured'), 5000, 'error')
       this.openSetting()
       return false
     }

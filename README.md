@@ -1,4 +1,4 @@
-# Instance Transport (实例文档传送)
+# Instance Transport (传送门)
 
 <div align="center">
 
@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Release](https://img.shields.io/github/v/release/famotime/siyuan-instance-transport?color=green)](https://github.com/famotime/siyuan-instance-transport/releases)
 
-**One-click "AirDrop" for SiYuan Note: Effortlessly transport documents across different instances in milliseconds.**
+**One-click "AirDrop" for SiYuan Note: effortlessly send documents, assets, and databases across instances to the exact folder you choose.**
 
 [English](./README.md) · [简体中文](./README_zh_CN.md)
 
@@ -14,74 +14,92 @@
 
 ---
 
-## 🌟 Why Instance Transport?
+## 🌟 What Problems Does It Solve?
 
-When working with SiYuan Note, users and developers often run multiple instances simultaneously (e.g., **Primary Production Vault** vs. **Plugin/Theme Testing Vault**, **Local Sandbox**, or **Home Server / Docker Instance**).
+Many SiYuan Note users work with more than one vault or instance every day. Common scenarios include:
 
-Moving a real document from your main workspace to a test instance used to be a tedious, multi-step chore:
+- **📱 Large Main Vault + Lightweight Mobile Sync**: When your primary knowledge base grows too large for full mobile sync, syncing everything to your phone becomes slow and heavy. A practical workflow is to sync only a small secondary vault containing a handful of active documents to your phone. After editing on mobile and syncing back to your computer, **Instance Transport lets you send those updated documents straight into your main vault**—keeping mobile fast without tedious manual export/import.
+- **🛠️ Multi-Instance Plugin / Theme / Widget Testing**: Developers frequently need real, richly formatted documents from their main vault inside a sandbox instance, without risking data corruption or broken block references in production.
+- **🏠 Multi-Vault Organization & Archiving**: Quickly deliver selected notes, chapters, or database pages one-way to a backup instance on your LAN, home NAS, or Docker server.
 
-> ❌ **Traditional Cross-Instance Workflow:**  
-> `Export .sy.zip in main vault` ➔ `Locate downloaded zip file in filesystem` ➔ `Switch window to target instance` ➔ `Find destination notebook` ➔ `Manually upload & import .sy.zip` ➔ `Manually reload file tree`
+> ❌ **Traditional cross-instance workflow**:  
+> `Export .sy.zip` ➔ `Locate the downloaded zip` ➔ `Switch to the target instance` ➔ `Find the destination notebook & folder` ➔ `Manually import` ➔ `Refresh the file tree` ➔ `Worry about duplicate or overwritten databases`
 
-✨ **With "Instance Transport":**  
-> ✔️ **Just 1 Click (or 1 Shortcut), Arrives in Milliseconds!**  
-> The plugin automatically handles packaging, network transfer, remote importing, silent filetree reloading, and notification bubbles on the destination instance.
+> ✨ **With Instance Transport**:  
+> **One click (or one hotkey) sends the document—along with images, attachments, and databases—straight to the target folder.**  
+> Packaging, folder creation, database conflict checks, remote filetree reload, and arrival notifications all happen automatically.
 
 ---
 
 ## 🎯 Use Cases & User Value
 
-| Use Case | Pain Point | Solution & Value |
+| Use Case | Pain Point | Value Provided |
 | :--- | :--- | :--- |
-| **🛠️ Plugin / Theme / Widget Development** | Need real and complex rich-text documents for layout testing, but experimenting directly in production risks polluting notes and corrupting block refs. | **Isolated Sandbox Testing**: AirDrop real documents to your development instance (e.g. `127.0.0.1:6517`) with a single click, completely risk-free. |
-| **📦 Cross-Instance Backup & Archiving** | Quickly archive specific articles or chapters to a secondary backup instance on your LAN or home server. | **Lossless Fidelity**: Preserves all block attributes, layout structures, and embedded assets/attachments without needing cloud sync overhead. |
-| **⚡ Knowledge Base Experimentation** | Trying out bulk text replacement, scripts, or structural reorganization in a clean sandbox. | **Instant Multi-Doc Transfer**: Batch-select multiple documents and deploy them to test environments in seconds. |
+| **📱 Large Vault + Mobile Sub-Vault** | Full mobile sync on a huge main vault is slow and storage-heavy; manually moving edited notes back from a small vault is error-prone. | **Stay Light on Mobile, Return in One Click**: Sync only a small vault on your phone, then send edited notes directly back to the target folder in your main vault with assets and block attributes intact. |
+| **🛠️ Multi-Instance Debugging** | Testing plugins/themes/widgets directly in a production vault is risky, and restarted test instances may switch ports. | **Risk-Free Testing & Auto-Follow Ports**: Send real documents to your sandbox in seconds; with auto-discovery enabled, changed ports are re-detected automatically. |
+| **🗄️ Documents with Databases** | Repeatedly sending documents containing Attribute Views can create duplicate copies or accidentally overwrite newer rows on the target side. | **Visual Diff & Automatic Backup**: Detects matching databases (including relation-linked ones), shows field/row/view differences, and automatically backs up the target database before overwriting. |
+| **📦 Archiving & Batch Distribution** | Moving multiple notes to a backup vault, LAN machine, or Docker instance requires repetitive manual steps. | **Batch Send to Any Subfolder**: Multi-select documents and send them in one go—no plugin needed on the target instance and no third-party cloud relay required. |
 
 ---
 
 ## ✨ Key Features
 
-- ⚡ **Lightning-Fast One-Click Transport**
-  - **DocTree Context Menu**: Right-click any document in the tree and select `Transport to Test Instance`.
-  - **Batch Selection Support**: Select multiple documents with `Ctrl`/`Cmd` or `Shift` and batch-transport them at once.
-  - **Global Hotkey**: Press `Alt + Shift + T` (macOS: `⌥ ⇧ T`) while reading/editing to immediately transport the active document.
-- 🔄 **Automated Remote Sync & Feedback**
-  - **Auto Reload Filetree**: Automatically tells the destination instance to silently refresh its file tree—no manual `F5` needed.
-  - **Remote Notification**: Pops up an arrival notification bubble in the bottom-right corner of the target instance.
-- 🎯 **Zero-Configuration Onboarding & Smart Discovery**
-  - **One-Click Connection Test**: Automatically tests connectivity and dynamically populates the list of open notebooks in the target instance.
-  - **Quick Port Presets**: Single-click quick fill for standard SiYuan ports like `6517` and `6806`.
-  - **API Token Auth**: Full support for authenticated environments requiring an API Token.
-- 🛡️ **Native Kernel-Level Fidelity & Safety**
-  - Powered by SiYuan's native standard kernel import/export APIs. All block properties, references, and embedded assets (images, PDFs, media) remain 100% intact.
+### 1. Flexible Entry Points & Custom Target Paths
+- **Top Bar Icon**: Click the top bar icon to send the active document immediately.
+- **Filetree Context Menu**: Right-click any document to send it, or multi-select with `Ctrl`/`Cmd` or `Shift` to batch-send multiple documents.
+- **Document Menu**: Trigger transport from the editor title icon or the breadcrumb "More" menu.
+- **Global Hotkey**: Press `Alt + Shift + T` (macOS: `⌥ ⇧ T`) to send the active document; when window focus is ambiguous, a confirmation prompt helps prevent sending the wrong document.
+- **Custom Destination Path**: Choose both the target notebook and a subfolder path (e.g., `/Inbox/Drafts`); missing folders are created automatically.
+
+### 2. Smart Database (Attribute View) Conflict Detection & Backup
+When a transported document includes databases (including databases pulled in via relation fields), the plugin checks the target instance before sending:
+- **Accurate Matching**: Matches by database ID and name, letting you pick the exact target candidate when multiple matches exist.
+- **Clear Side-by-Side Comparison**: Displays added/removed/type-changed fields, row count deltas, view counts, and document locations, plus warnings when multiple mirrored views reference the target database.
+- **Per-Item or Batch Decisions**: Choose **Overwrite** or **Copy** individually or apply a batch choice across all conflicts.
+- **Safety Backup**: Before overwriting, the plugin automatically backs up the existing target database under `/data/storage/petal/siyuan-instance-transport/av-backups`. Encrypted notebook restrictions are detected and protected (copy or cancel only).
+
+### 3. Automatic Instance Discovery
+- **Local & LAN Discovery**: Automatically discovers other running SiYuan instances on your machine (including dynamic ports) and on the same local network.
+- **Easy Multi-Instance Switching**: Displays discovered candidates with labels (`Local` / `LAN`), version numbers, and token requirements so you can switch targets with one click.
+- **Silent Recovery on Restart**: Checks target reachability in the background on startup and automatically re-discovers and retries if a send fails due to a changed port.
+- **Quick Manual Entry**: One-click port presets (`3158`, `6806`, `6517`) or manual entry for any LAN/remote address.
+
+### 4. Faithful, Reliable Transfers
+- **Native Fidelity**: Powered by SiYuan's native export/import APIs to preserve document structure, block attributes, references, and embedded images/PDFs/attachments.
+- **Remote Sync & Feedback**: Optionally reloads the destination filetree automatically and pops up an arrival notification on the target instance.
+- **Auth & Environment Compatibility**: Supports API Token authentication, automatically clears stale tokens on 401 mismatches and retries, and transparently routes HTTPS-to-HTTP requests through SiYuan's kernel proxy.
+- **Progress, Retry Safety & Sync-Friendly Config**: Shows live progress and final summaries (including database actions and backups), guards retries against duplicate imports, auto-saves settings, and prevents older synced snapshots from overwriting newer local config.
 
 ---
 
 ## 🚀 Quick Start in 3 Steps
 
-### Step 1: Configure Target Instance
+### Step 1: Configure Your Target Instance
 
-1. Click the **"Instance Transport" icon** on the SiYuan top bar.
-2. (Optional) Enter an **Instance Name** (e.g., `Sandbox`, `Home NAS`; defaults to `Target Instance` if empty).
-3. Enter the **Target Instance URL** (e.g., `http://127.0.0.1:6517` or LAN IP).
-4. (Optional) Enter the **API Token** if your target instance has authentication enabled.
-5. Click **"Test Connection & Refresh Notebooks"** to fetch available notebooks.
-6. Select the **Target Notebook** from the dropdown list.
+1. Open **Instance Transport** in SiYuan plugin settings.
+2. (Optional) Enter a custom **Instance Name** (e.g., `Main Vault`, `Sandbox`, `Home NAS`).
+3. Set the **Target Instance URL**:
+   - Turn on **Auto-Detect** to discover and pick local or LAN instances automatically; or
+   - Enter the URL manually (e.g., `http://127.0.0.1:6517` or a LAN IP), or click a quick port preset.
+4. (Optional) Enter the target's **API Token** if authentication is enabled.
+5. Click **Test Connection & Refresh** to load open notebooks from the target instance.
+6. Select the **Target Notebook** and optionally set a **Target Path** (e.g., `/Inbox`; leave empty or `/` for the notebook root). Changes are saved automatically.
 
-![Setting Preview](./preview.png)
+![Setting Preview](https://raw.githubusercontent.com/famotime/siyuan-instance-transport/master/preview.png)
 
 ### Step 2: Transport Documents
 
-Transport documents via your preferred method (the instance name in context menus automatically reflects your custom setting):
+- **Top Bar Icon**: Click the Instance Transport icon to send the active document.
+- **Single Doc**: Right-click a document in the filetree ➔ **Transport to <Instance Name>**.
+- **Batch Docs**: Multi-select documents in the filetree ➔ right-click **Batch Transport to <Instance Name> (N)**.
+- **Doc Menu**: Click the editor title icon or breadcrumb "More" menu ➔ **Transport to <Instance Name>**.
+- **Hotkey**: Press `Alt + Shift + T` (macOS: `⌥ ⇧ T`) while editing.
 
-- **Method A (Single Doc)**: Right-click the document in the filetree ➔ select **"Transport to <Instance Name>"**.
-- **Method B (Batch Docs)**: Multi-select documents in the filetree ➔ right-click and select **"Batch Transport to <Instance Name>"**.
-- **Method C (Doc Menu)**: Click the document icon or breadcrumb "More" menu on top of the editor ➔ select **"Transport to <Instance Name>"**.
-- **Method D (Hotkey)**: While editing a document ➔ press `Alt + Shift + T` (macOS: `⌥ ⇧ T`).
+If matching databases are found on the target instance, review the comparison dialog and choose **Overwrite** or **Copy** before proceeding.
 
-### Step 3: Check Destination
+### Step 3: Check the Destination
 
-Once transported, a success alert will appear, and the target instance will automatically reload its tree and display an arrival bubble. Your document is ready to use!
+Progress and final results (including destination path and any database handling summary) are shown in the current window. When remote sync options are enabled, the target instance automatically refreshes its file tree and displays an arrival notification.
 
 ---
 
@@ -89,45 +107,41 @@ Once transported, a success alert will appear, and the target instance will auto
 
 | Setting | Description | Default |
 | :--- | :--- | :--- |
-| **Instance Name** | Custom display name for the target instance in menus and alerts | `Target Instance` |
-| **Target Instance URL** | HTTP address where the target SiYuan kernel is listening | `http://127.0.0.1:6517` |
-| **API Token** | Target instance auth token (Found in target's "Settings -> About -> API Token") | Empty |
-| **Target Notebook** | Destination notebook where transported documents will land | None (Required) |
-| **Auto Reload Filetree** | Automatically reloads filetree on target instance after transfer | `Enabled` |
-| **Remote Notification** | Shows an arrival message bubble on target instance | `Enabled` |
+| **Instance Name** | Custom name displayed in menus and notifications | `Target Instance` |
+| **Target Instance URL** | HTTP/HTTPS address of the target SiYuan instance | `http://127.0.0.1:6517` |
+| **Auto-Detect** | Discover local/LAN instances and auto re-detect on unreachable targets | `Disabled` |
+| **API Token** | Target auth token (Settings -> Auth -> API Token on target) | Empty |
+| **Target Notebook** | Destination notebook loaded after testing connection | None (Required) |
+| **Target Path** | Subfolder inside the target notebook (auto-created if missing) | `/` |
+| **Auto Reload Filetree** | Reloads the target instance's file tree after transport | `Enabled` |
+| **Remote Notification** | Shows an arrival notification bubble on the target instance | `Enabled` |
 
 ---
 
 ## ❓ FAQ
 
 ### Q1: Does the target instance need this plugin installed?
-> **No!**  
-> The target instance only needs to be a running SiYuan Note instance (Desktop, Docker, Server, etc.) with its HTTP kernel API accessible.
+> **No.** The target only needs to be a running SiYuan Note instance (Windows / macOS / Linux / Docker, desktop or browser) with its HTTP/HTTPS API reachable.
 
-### Q2: Will embedded images and attachments be transferred?
-> **Yes!**  
-> The plugin uses SiYuan's standard package mechanism (`.sy.zip`), ensuring all images, PDFs, and assets referenced by the document are packaged and restored faithfully.
+### Q2: Are images, PDFs, and attachments transferred too?
+> **Yes.** Using SiYuan's native package mechanism, embedded images, audio/video, PDFs, and other assets are packaged and restored on the target side.
 
-### Q3: How do I customize the hotkey?
-> Go to SiYuan `Settings ➔ Hotkeys ➔ Plugin Hotkeys`, find **"Transport Current Document to Target Instance"**, and customize it.
+### Q3: Will sending a document with databases silently overwrite existing data?
+> **No.** When a matching database ID or name is found on the target side, a comparison dialog lets you choose **Overwrite** or **Copy**. Overwriting automatically backs up the existing target database first.
 
----
+### Q4: For the large-vault + mobile sub-vault workflow, does my phone need this plugin?
+> **Usually not.** Sync the lightweight sub-vault on your phone for editing, then once synced back to your computer, use Instance Transport on desktop to send updated documents straight into your main vault.
 
-## 🛠️ Development
+### Q5: What if the target requires authentication or changes ports on restart?
+> Enter the target's **API Token** if authentication is enabled. If the target uses dynamic ports, enable **Auto-Detect** so the plugin can automatically rediscover it on startup or after a failed send.
 
-```bash
-pnpm install       # Install dependencies (pnpm only)
-pnpm dev           # Watch build; set VITE_SIYUAN_WORKSPACE_PATH to deploy into a SiYuan workspace
-pnpm build         # Production build + package.zip verification
-pnpm typecheck     # TypeScript type check
-pnpm test          # Run the automated test suite (Vitest + happy-dom)
-pnpm test:watch    # Run tests in watch mode
-```
-
-The test suite lives in `tests/` and covers the transport layer, orchestration flow, instance discovery inputs, and the setting dialog. See [docs/project-structure.md](./docs/project-structure.md) for the full module map, and [docs/refactor-plan.md](./docs/refactor-plan.md) for the refactoring history.
+### Q6: How do I customize the hotkey?
+> Go to SiYuan **Settings ➔ Hotkeys ➔ Plugin Hotkeys** and find **Instance Transport: Transport Current Document to Target Instance**.
 
 ---
 
-## 📄 License
+## 📄 Feedback & License
 
-This project is licensed under the [MIT License](./LICENSE). Contributions and issues are welcome!
+Found an issue or have a suggestion? Please open an issue on [GitHub Issues](https://github.com/famotime/siyuan-instance-transport/issues).
+
+Licensed under the [MIT License](./LICENSE).

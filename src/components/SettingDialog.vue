@@ -5,15 +5,15 @@
         <!-- 实例名称 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">实例名称</span>
-            <div class="b3-label__text">自定义目标实例显示名称</div>
+            <span class="setting-title">{{ t('settingTargetName') }}</span>
+            <div class="b3-label__text">{{ t('settingTargetNameDesc') }}</div>
           </div>
           <span class="fn__space"></span>
           <input
             v-model="form.targetName"
             type="text"
             class="b3-text-field fn__flex-center"
-            placeholder="目标实例"
+            :placeholder="t('defaultTargetName')"
             style="width: 260px;"
           />
         </label>
@@ -21,9 +21,9 @@
         <!-- 目标实例地址 -->
         <div class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">目标实例地址</span>
+            <span class="setting-title">{{ t('settingTargetUrl') }}</span>
             <div class="b3-label__text">
-              {{ form.autoDetect ? '已开启自动探测，可从发现的实例中选择发送目标' : '目标思源实例监听的 HTTP 地址' }}
+              {{ form.autoDetect ? t('settingTargetUrlDescAuto') : t('settingTargetUrlDescManual') }}
             </div>
           </div>
           <span class="fn__space"></span>
@@ -40,7 +40,7 @@
               />
               <label
                 class="auto-detect-inline"
-                title="开启后自动探测局域网或本机思源实例"
+                :title="t('settingAutoDetectTitle')"
               >
                 <input
                   v-model="form.autoDetect"
@@ -48,7 +48,7 @@
                   class="b3-switch fn__flex-center"
                   @change="handleAutoDetectToggle"
                 />
-                <span class="switch-label">自动探测</span>
+                <span class="switch-label">{{ t('settingAutoDetect') }}</span>
               </label>
             </div>
 
@@ -57,7 +57,7 @@
               v-if="!form.autoDetect"
               class="quick-ports"
             >
-              <span class="quick-label">快速填充:</span>
+              <span class="quick-label">{{ t('settingQuickFill') }}</span>
               <button
                 type="button"
                 class="b3-button b3-button--cancel quick-btn"
@@ -104,15 +104,15 @@
         <!-- API Token -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">API Token（选填）</span>
-            <div class="b3-label__text">若目标实例开启了 API 鉴权，请填写其“设置 -> 鉴权 -> API Token”</div>
+            <span class="setting-title">{{ t('settingApiToken') }}</span>
+            <div class="b3-label__text">{{ t('settingApiTokenDesc') }}</div>
           </div>
           <span class="fn__space"></span>
           <input
             v-model="form.apiToken"
             type="password"
             class="b3-text-field fn__flex-center"
-            placeholder="留空表示无鉴权"
+            :placeholder="t('settingApiTokenPlaceholder')"
             style="width: 260px;"
           />
         </label>
@@ -120,8 +120,8 @@
         <!-- 目标路径：笔记本选择与保存路径输入 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">目标路径</span>
-            <div class="b3-label__text">传送文档的目标笔记本及保存路径（如：/接收目录，若路径不存在将自动按层级创建）</div>
+            <span class="setting-title">{{ t('settingTargetPath') }}</span>
+            <div class="b3-label__text">{{ t('settingTargetPathDesc') }}</div>
           </div>
           <span class="fn__space"></span>
           <div class="path-selection">
@@ -133,7 +133,7 @@
                 <option
                   value=""
                   disabled
-                >选择笔记本</option>
+                >{{ t('settingSelectNotebook') }}</option>
                 <option
                   v-for="nb in notebooks"
                   :key="nb.id"
@@ -146,7 +146,7 @@
                 v-model="form.targetPath"
                 type="text"
                 class="b3-text-field fn__flex-center path-input"
-                placeholder="如: /接收目录"
+                :placeholder="t('settingTargetPathPlaceholder')"
               />
             </div>
             <button
@@ -155,7 +155,7 @@
               :disabled="testing"
               @click="testAndFetchNotebooks"
             >
-              {{ testing ? '连接中...' : '测试连接并刷新列表' }}
+              {{ testing ? t('settingTesting') : t('settingTestConnection') }}
             </button>
           </div>
         </label>
@@ -172,8 +172,8 @@
         <!-- 选项开关：自动重载目标端文件树 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">传送后自动刷新文件树</span>
-            <div class="b3-label__text">传送完毕后自动触发目标实例的文件树重载</div>
+            <span class="setting-title">{{ t('settingAutoReloadTree') }}</span>
+            <div class="b3-label__text">{{ t('settingAutoReloadTreeDesc') }}</div>
           </div>
           <span class="fn__space"></span>
           <input
@@ -186,8 +186,8 @@
         <!-- 选项开关：目标端推送气泡 -->
         <label class="fn__flex b3-label">
           <div class="fn__flex-1">
-            <span class="setting-title">目标实例弹出接收提示</span>
-            <div class="b3-label__text">传送完毕后在目标实例弹出已接收文档的通知气泡</div>
+            <span class="setting-title">{{ t('settingRemoteNotify') }}</span>
+            <div class="b3-label__text">{{ t('settingRemoteNotifyDesc') }}</div>
           </div>
           <span class="fn__space"></span>
           <input
@@ -199,7 +199,7 @@
 
         <!-- 底部自动保存提醒 -->
         <div class="auto-save-tip">
-          <span>💡 修改配置后将自动保存</span>
+          <span>{{ t('settingAutoSaveTip') }}</span>
         </div>
       </div>
     </div>
@@ -226,6 +226,7 @@ import {
   isStaleTokenError,
   TransportService,
 } from '@/services/transportService'
+import { t } from '@/utils/i18n'
 
 const props = defineProps<{
   initialConfig: TargetInstanceConfig
@@ -245,7 +246,7 @@ const notebooks = ref<TargetNotebook[]>(
     ? [
         {
           id: props.initialConfig.targetNotebookId,
-          name: props.initialConfig.targetNotebookName || '已保存笔记本',
+          name: props.initialConfig.targetNotebookName || t('savedNotebook'),
           closed: false,
         },
       ]
@@ -336,7 +337,7 @@ const applyNotebookList = (list: TargetNotebook[]): 'synced' | 'kept' | 'selecte
 const testAndFetchNotebooks = async () => {
   if (isUnmounted || testing.value) return
   testing.value = true
-  statusMsg.value = '正在连接目标实例...'
+  statusMsg.value = t('statusConnecting')
   statusType.value = 'info'
 
   try {
@@ -345,14 +346,14 @@ const testAndFetchNotebooks = async () => {
     if (list.length > 0) {
       const applyResult = applyNotebookList(list)
       if (applyResult === 'kept') {
-        statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本`
+        statusMsg.value = t('statusConnectedKept', { count: list.length })
         statusType.value = 'info'
       } else {
-        statusMsg.value = `✓ 连接成功！已检测到 ${list.length} 个可用笔记本`
+        statusMsg.value = t('statusConnected', { count: list.length })
         statusType.value = 'success'
       }
     } else {
-      statusMsg.value = '⚠️ 连接成功，但目标实例中没有打开的笔记本'
+      statusMsg.value = t('statusConnectedNoNotebook')
       statusType.value = 'error'
     }
   } catch (err: any) {
@@ -364,16 +365,16 @@ const testAndFetchNotebooks = async () => {
         if (isUnmounted) return
         if (retryList.length === 0) {
           // 重试连接成功但无打开笔记本：如实提示，避免落入下方"连接失败"误报
-          statusMsg.value = '⚠️ 连接成功（已自动清除不匹配的 API Token），但目标实例中没有打开的笔记本'
+          statusMsg.value = t('statusStaleTokenNoNotebook')
           statusType.value = 'error'
           return
         }
         const applyResult = applyNotebookList(retryList)
         if (applyResult === 'kept') {
-          statusMsg.value = `✓ 连接成功（已自动清除不匹配的 API Token）！已检测到 ${retryList.length} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本`
+          statusMsg.value = t('statusStaleTokenKept', { count: retryList.length })
           statusType.value = 'info'
         } else {
-          statusMsg.value = `✓ 连接成功！已检测到 ${retryList.length} 个可用笔记本（已自动清除不匹配的 API Token）`
+          statusMsg.value = t('statusStaleTokenConnected', { count: retryList.length })
           statusType.value = 'success'
         }
         return
@@ -382,7 +383,7 @@ const testAndFetchNotebooks = async () => {
       }
     }
 
-    statusMsg.value = `✗ 连接失败: ${err.message || err}`
+    statusMsg.value = t('statusConnectFailed', { error: err.message || err })
     statusType.value = 'error'
   } finally {
     testing.value = false
@@ -394,10 +395,13 @@ const testAndFetchNotebooks = async () => {
 const selectTargetInstance = async (item: DiscoveredInstance) => {
   form.targetUrl = item.url
   if (item.needToken && !form.apiToken) {
-    statusMsg.value = `⚠️ 目标实例 (${item.url}) 开启了 API 鉴权，请在下方填写 Token`
+    statusMsg.value = t('statusNeedToken', { url: item.url })
     statusType.value = 'info'
   } else {
-    statusMsg.value = `✓ 已选择目标实例: ${item.url}${item.version ? ` (v${item.version})` : ''}，正在拉取笔记本...`
+    statusMsg.value = t('statusSelectedFetching', {
+      url: item.url,
+      version: item.version ? ` (v${item.version})` : '',
+    })
     statusType.value = 'info'
     await testAndFetchNotebooks()
   }
@@ -414,7 +418,7 @@ const triggerDiscovery = async () => {
 
   discovering.value = true
   hasTriggeredDiscovery.value = true
-  statusMsg.value = '正在自动探测局域网与本机思源实例...'
+  statusMsg.value = t('statusDiscovering')
   statusType.value = 'info'
   discoveredInstances.value = []
 
@@ -440,23 +444,26 @@ const triggerDiscovery = async () => {
     discoveredInstances.value = list
 
     if (list.length === 0) {
-      statusMsg.value = '⚠️ 未在局域网内探测到其他运行中的思源实例，请确认目标实例已启动'
+      statusMsg.value = t('statusDiscoverNone')
       statusType.value = 'error'
     } else if (list.length === 1) {
       const target = list[0]
       form.targetUrl = target.url
-      statusMsg.value = `✓ 已自动发现思源实例: ${target.url}${target.version ? ` (v${target.version})` : ''}`
+      statusMsg.value = t('statusDiscoverSingle', {
+        url: target.url,
+        version: target.version ? ` (v${target.version})` : '',
+      })
       statusType.value = 'success'
 
       if (target.needToken && !form.apiToken) {
-        statusMsg.value = `⚠️ 已发现实例 (${target.url})，对方开启了 API 鉴权，请在下方填写 Token`
+        statusMsg.value = t('statusDiscoverSingleNeedToken', { url: target.url })
         statusType.value = 'info'
       } else {
         await testAndFetchNotebooks()
       }
     } else {
       // 探测到多个实例
-      statusMsg.value = `✓ 探测到 ${list.length} 个可用思源实例，请在上方选择发送目标`
+      statusMsg.value = t('statusDiscoverMultiple', { count: list.length })
       statusType.value = 'info'
 
       // 若当前已选的目标地址在发现列表中，保持并测试刷新笔记本
@@ -472,7 +479,7 @@ const triggerDiscovery = async () => {
     }
   } catch (err: any) {
     if (err.name !== 'AbortError') {
-      statusMsg.value = `探测出错: ${err.message || err}`
+      statusMsg.value = t('statusDiscoverError', { error: err.message || err })
       statusType.value = 'error'
     }
   } finally {
@@ -508,7 +515,7 @@ onMounted(() => {
         if (newConfig.targetNotebookId && !notebooks.value.some((nb) => nb.id === newConfig.targetNotebookId)) {
           notebooks.value.push({
             id: newConfig.targetNotebookId,
-            name: newConfig.targetNotebookName || '已保存笔记本',
+            name: newConfig.targetNotebookName || t('savedNotebook'),
             closed: false,
           })
         }
@@ -668,12 +675,12 @@ onBeforeUnmount(() => {
     border: 1px solid var(--b3-theme-surface-lighter);
   }
   &.success {
-    background-color: rgba(40, 167, 69, 0.12);
-    color: #28a745;
+    background-color: var(--b3-card-success-background, rgba(40, 167, 69, 0.12));
+    color: var(--b3-card-success-color, var(--b3-theme-on-surface));
   }
   &.error {
-    background-color: rgba(220, 53, 69, 0.12);
-    color: #dc3545;
+    background-color: var(--b3-card-error-background, rgba(220, 53, 69, 0.12));
+    color: var(--b3-card-error-color, var(--b3-theme-on-surface));
   }
 }
 

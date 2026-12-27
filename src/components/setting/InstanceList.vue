@@ -1,7 +1,7 @@
 <template>
   <div class="multi-instance-box">
     <div class="box-header">
-      🎯 探测到多个实例，请选择发送目标：
+      {{ t('instanceListHeader') }}
     </div>
     <div class="instance-list">
       <div
@@ -22,7 +22,7 @@
           class="badge"
           :class="item.isLocal ? 'badge-local' : 'badge-lan'"
         >
-          {{ item.isLocal ? '本机' : '局域网' }}
+          {{ item.isLocal ? t('instanceBadgeLocal') : t('instanceBadgeLan') }}
         </span>
         <span
           v-if="item.version"
@@ -31,7 +31,7 @@
         <span
           v-if="item.needToken"
           class="badge badge-token"
-        >需Token</span>
+        >{{ t('instanceBadgeToken') }}</span>
       </div>
     </div>
   </div>
@@ -39,6 +39,7 @@
 
 <script setup lang="ts">
 import type { DiscoveredInstance } from '@/types/transport'
+import { t } from '@/utils/i18n'
 
 defineProps<{
   /** 探测发现的实例列表 */
@@ -121,13 +122,13 @@ defineEmits<{
       white-space: nowrap;
 
       &.badge-local {
-        background-color: rgba(40, 167, 69, 0.15);
-        color: #28a745;
+        background-color: var(--b3-card-success-background, rgba(40, 167, 69, 0.15));
+        color: var(--b3-card-success-color, var(--b3-theme-on-surface));
       }
 
       &.badge-lan {
-        background-color: rgba(0, 123, 255, 0.15);
-        color: #007bff;
+        background-color: var(--b3-card-info-background, rgba(0, 123, 255, 0.15));
+        color: var(--b3-card-info-color, var(--b3-theme-on-surface));
       }
 
       &.badge-version {
@@ -136,8 +137,8 @@ defineEmits<{
       }
 
       &.badge-token {
-        background-color: rgba(255, 193, 7, 0.2);
-        color: #d39e00;
+        background-color: var(--b3-card-warning-background, rgba(255, 193, 7, 0.2));
+        color: var(--b3-card-warning-color, var(--b3-theme-on-surface));
       }
     }
   }

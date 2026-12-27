@@ -2,32 +2,32 @@
   <div class="av-conflict-dialog">
     <div class="av-conflict-header">
       <div class="av-conflict-intro">
-        检测到目标实例中已存在
+        {{ t('avConflictIntroBefore') }}
         <strong>{{ conflicts.length }}</strong>
-        个可能重复的数据库，请选择处理方式。
+        {{ t('avConflictIntroAfter') }}
       </div>
       <div class="av-conflict-hint">
-        选择「覆盖」时，插件会先在目标实例本地插件目录自动备份原有数据库，再执行更新。
+        {{ t('avConflictHint') }}
       </div>
       <div
         v-if="conflicts.length > 1"
         class="av-batch-actions"
       >
-        <span class="av-batch-label">快捷操作：</span>
+        <span class="av-batch-label">{{ t('avBatchLabel') }}</span>
         <button
           type="button"
           class="b3-button b3-button--outline av-batch-btn"
           :disabled="allEncryptedRestricted"
           @click="applyAll('overwrite')"
         >
-          全部覆盖
+          {{ t('avBatchOverwrite') }}
         </button>
         <button
           type="button"
           class="b3-button b3-button--outline av-batch-btn"
           @click="applyAll('copy')"
         >
-          全部复制发送
+          {{ t('avBatchCopy') }}
         </button>
       </div>
     </div>
@@ -41,7 +41,7 @@
         <div class="av-card-top">
           <div class="av-card-title-row">
             <span class="av-card-title">
-              {{ conflict.source.name || '未命名数据库' }}
+              {{ conflict.source.name || t('avUntitledDb') }}
             </span>
             <span
               class="av-badge"
@@ -53,7 +53,7 @@
               v-if="!conflict.isDirect"
               class="av-badge av-badge--relation"
             >
-              关联数据库
+              {{ t('avRelationBadge') }}
             </span>
           </div>
 
@@ -61,7 +61,7 @@
             v-if="conflict.candidates.length > 1"
             class="av-candidate-selector"
           >
-            <label class="av-candidate-label">目标候选：</label>
+            <label class="av-candidate-label">{{ t('avTargetCandidate') }}</label>
             <select
               class="b3-select"
               :value="getSelectedTargetId(conflict)"
@@ -72,7 +72,7 @@
                 :key="cand.target.id"
                 :value="cand.target.id"
               >
-                {{ cand.target.name || '未命名' }} ({{ cand.target.hPath || cand.target.id.slice(0, 8) }})
+                {{ cand.target.name || t('avUntitled') }} ({{ cand.target.hPath || cand.target.id.slice(0, 8) }})
               </option>
             </select>
           </div>
@@ -81,14 +81,14 @@
         <table class="av-compare-table">
           <thead>
             <tr>
-              <th>对比项</th>
-              <th>源端（本次发送）</th>
-              <th>目标端（已有）</th>
+              <th>{{ t('avCompareColItem') }}</th>
+              <th>{{ t('avCompareColSource') }}</th>
+              <th>{{ t('avCompareColTarget') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>数据库 ID</td>
+              <td>{{ t('avCompareRowId') }}</td>
               <td class="av-mono">
                 {{ conflict.source.id }}
               </td>
@@ -97,17 +97,17 @@
               </td>
             </tr>
             <tr>
-              <td>所在位置</td>
-              <td>当前待发送文档</td>
-              <td>{{ getActiveCandidate(conflict).target.hPath || '未知位置' }}</td>
+              <td>{{ t('avCompareRowLocation') }}</td>
+              <td>{{ t('avCompareSourceLocation') }}</td>
+              <td>{{ getActiveCandidate(conflict).target.hPath || t('avCompareUnknownLocation') }}</td>
             </tr>
             <tr>
-              <td>字段（列）数</td>
+              <td>{{ t('avCompareRowFields') }}</td>
               <td>{{ conflict.source.fields.length }}</td>
               <td>{{ getActiveCandidate(conflict).target.fields.length }}</td>
             </tr>
             <tr>
-              <td>记录（行）数</td>
+              <td>{{ t('avCompareRowRows') }}</td>
               <td>{{ conflict.source.rowCount }}</td>
               <td>
                 {{ getActiveCandidate(conflict).target.rowCount }}
@@ -120,7 +120,7 @@
               </td>
             </tr>
             <tr>
-              <td>视图</td>
+              <td>{{ t('avCompareRowViews') }}</td>
               <td>{{ formatViews(conflict.source.views) }}</td>
               <td>{{ formatViews(getActiveCandidate(conflict).target.views) }}</td>
             </tr>
@@ -136,21 +136,23 @@
             :key="`add-${name}`"
             class="av-diff-tag av-diff-tag--add"
           >
-            + 新增字段：{{ name }}
+            {{ t('avDiffAdded', { name }) }}
           </span>
           <span
             v-for="name in getActiveCandidate(conflict).diff.removedFields"
             :key="`rm-${name}`"
             class="av-diff-tag av-diff-tag--remove"
           >
-            - 目标独有：{{ name }}
+            {{ t('avDiffRemoved', { name }) }}
           </span>
           <span
             v-for="chg in getActiveCandidate(conflict).diff.changedFields"
             :key="`chg-${chg.name}`"
             class="av-diff-tag av-diff-tag--change"
           >
-            ~ 类型变更：{{ chg.name }}（{{ formatFieldType(chg.targetType) }} → {{ formatFieldType(chg.sourceType) }}）
+            {{ t('avDiffChanged', {
+              name: chg.name, from: formatFieldType(chg.targetType), to: formatFieldType(chg.sourceType),
+            }) }}
           </span>
         </div>
 
@@ -158,13 +160,13 @@
           v-if="conflict.encryptedRestricted"
           class="av-warning-bar"
         >
-          检测到加密笔记本限制，暂不支持直接覆盖，仅支持「复制数据库发送」或「取消发送」。
+          {{ t('avEncryptedWarning') }}
         </div>
         <div
           v-else-if="(getActiveCandidate(conflict).target.refBlockCount || 0) > 1"
           class="av-info-bar"
         >
-          目标端有 {{ getActiveCandidate(conflict).target.refBlockCount }} 处视图引用该数据库，选择覆盖将同步影响全部镜像视图。
+          {{ t('avRefBlockInfo', { count: getActiveCandidate(conflict).target.refBlockCount || 0 }) }}
         </div>
 
         <div
@@ -183,7 +185,7 @@
               :checked="getAction(conflict) === 'overwrite'"
               @change="setAction(conflict, 'overwrite')"
             />
-            <span>覆盖目标数据库</span>
+            <span>{{ t('avActionOverwrite') }}</span>
           </label>
           <label class="av-radio-option">
             <input
@@ -193,7 +195,7 @@
               :checked="getAction(conflict) === 'copy'"
               @change="setAction(conflict, 'copy')"
             />
-            <span>复制数据库发送</span>
+            <span>{{ t('avActionCopy') }}</span>
           </label>
         </div>
       </div>
@@ -205,7 +207,7 @@
         class="b3-button b3-button--cancel"
         @click="handleCancel"
       >
-        取消发送
+        {{ t('avBtnCancel') }}
       </button>
 
       <template v-if="conflicts.length === 1">
@@ -214,7 +216,7 @@
           class="b3-button b3-button--outline"
           @click="handleSingleAction('copy')"
         >
-          复制数据库发送
+          {{ t('avBtnCopy') }}
         </button>
         <button
           type="button"
@@ -222,7 +224,7 @@
           :disabled="conflicts[0].encryptedRestricted"
           @click="handleSingleAction('overwrite')"
         >
-          覆盖并发送
+          {{ t('avBtnOverwriteAndSend') }}
         </button>
       </template>
 
@@ -232,7 +234,7 @@
         class="b3-button b3-button--text"
         @click="handleConfirm"
       >
-        确认发送
+        {{ t('avBtnConfirm') }}
       </button>
     </div>
   </div>
@@ -255,6 +257,7 @@ import {
   AV_FIELD_TYPE_LABELS,
   AV_LAYOUT_LABELS,
 } from '@/services/attributeViewService'
+import { t } from '@/utils/i18n'
 
 const props = defineProps<{
   conflicts: AttributeViewConflict[]
@@ -469,12 +472,12 @@ function handleCancel(): void {
 .av-badge--id_and_name,
 .av-badge--id {
   background: var(--b3-card-warning-background, rgba(245, 158, 11, 0.16));
-  color: var(--b3-card-warning-color, #b45309);
+  color: var(--b3-card-warning-color, var(--b3-theme-on-surface));
 }
 
 .av-badge--relation {
   background: var(--b3-card-info-background, rgba(59, 130, 246, 0.14));
-  color: var(--b3-card-info-color, #1d4ed8);
+  color: var(--b3-card-info-color, var(--b3-theme-on-surface));
 }
 
 .av-candidate-selector {
@@ -531,18 +534,18 @@ function handleCancel(): void {
 }
 
 .av-diff-tag--add {
-  background: rgba(16, 185, 129, 0.14);
-  color: #047857;
+  background: var(--b3-card-success-background, rgba(16, 185, 129, 0.14));
+  color: var(--b3-card-success-color, var(--b3-theme-on-surface));
 }
 
 .av-diff-tag--remove {
-  background: rgba(239, 68, 68, 0.12);
-  color: #b91c1c;
+  background: var(--b3-card-error-background, rgba(239, 68, 68, 0.12));
+  color: var(--b3-card-error-color, var(--b3-theme-on-surface));
 }
 
 .av-diff-tag--change {
-  background: rgba(245, 158, 11, 0.14);
-  color: #b45309;
+  background: var(--b3-card-warning-background, rgba(245, 158, 11, 0.14));
+  color: var(--b3-card-warning-color, var(--b3-theme-on-surface));
 }
 
 .av-info-bar,
@@ -560,7 +563,7 @@ function handleCancel(): void {
 
 .av-warning-bar {
   background: var(--b3-card-warning-background, rgba(245, 158, 11, 0.14));
-  color: var(--b3-card-warning-color, #b45309);
+  color: var(--b3-card-warning-color, var(--b3-theme-on-surface));
 }
 
 .av-action-radios {
