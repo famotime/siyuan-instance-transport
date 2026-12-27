@@ -176,3 +176,297 @@ async function postViaKernelProxy(
     data: null,
   }
 }
+
+/**
+ * 从目标思源实例读取指定工作空间文件（/api/file/getFile）
+ * 返回原始文本内容及 HTTP 状态码；Mixed Content 场景自动经由内核代理转发。
+ */
+export async function getFileFromTarget(
+  targetUrl: string,
+  token: string | undefined,
+  filePath: string,
+  timeoutMs = 10000,
+): Promise<{ ok: boolean, status: number, text: string, errorMsg?: string }> {
+  const cleanUrl = cleanBaseUrl(targetUrl)
+  const fullUrl = `${cleanUrl}/api/file/getFile`
+  const headers = createHeaders(token)
+
+  if (isMixedContent(cleanUrl)) {
+    return getFileViaKernelProxy(fullUrl, filePath, headers, timeoutMs)
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(fullUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify({ path: filePath }),
+      signal: controller.signal,
+    })
+
+    const text = await res.text()
+    if (!res.ok) {
+      let errorMsg: string | undefined
+      try {
+        const errJson = JSON.parse(text)
+        errorMsg = errJson?.msg
+      } catch {}
+      return {
+        ok: false,
+        status: res.status,
+        text: '',
+        errorMsg,
+      }
+    }
+
+    // 思源内核 /api/file/getFile 在业务失败时（如加密限制 -3）可能返回 HTTP 202/200 JSON 错误体
+    try {
+      const maybeErr = JSON.parse(text)
+      if (maybeErr && typeof maybeErr === 'object' && typeof maybeErr.code === 'number' && maybeErr.code < 0 && 'msg' in maybeErr && !('spec' in maybeErr) && !('keyValues' in maybeErr)) {
+        return {
+          ok: false,
+          status: res.status,
+          text: '',
+          errorMsg: maybeErr.msg || `错误码 ${maybeErr.code}`,
+        }
+      }
+    } catch {
+      // 非 JSON 文本视为正常内容
+    }
+
+    return {
+      ok: true,
+      status: res.status,
+      text,
+    }
+  } catch {
+    return getFileViaKernelProxy(fullUrl, filePath, headers, timeoutMs)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function getFileViaKernelProxy(
+  destUrl: string,
+  filePath: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ ok: boolean, status: number, text: string, errorMsg?: string }> {
+  try {
+    const headerPairs = Object.entries(headers).map(([k, v]) => ({ [k]: v }))
+    const proxyRes: any = await fetchSyncPost('/api/network/forwardProxy', {
+      url: destUrl,
+      method: 'POST',
+      timeout: timeoutMs,
+      contentType: 'application/json',
+      headers: headerPairs,
+      payload: { path: filePath },
+    })
+
+    if (proxyRes && proxyRes.code === 0 && proxyRes.data) {
+      const {
+        status,
+        body,
+      } = proxyRes.data
+      const text = typeof body === 'string' ? body : JSON.stringify(body ?? '')
+      if (status >= 200 && status < 300) {
+        try {
+          const maybeErr = JSON.parse(text)
+          if (maybeErr && typeof maybeErr === 'object' && typeof maybeErr.code === 'number' && maybeErr.code < 0 && 'msg' in maybeErr && !('spec' in maybeErr) && !('keyValues' in maybeErr)) {
+            return {
+              ok: false,
+              status,
+              text: '',
+              errorMsg: maybeErr.msg || `错误码 ${maybeErr.code}`,
+            }
+          }
+        } catch {}
+        return {
+          ok: true,
+          status: status || 200,
+          text,
+        }
+      }
+      return {
+        ok: false,
+        status: status || 0,
+        text: '',
+      }
+    }
+  } catch {
+    // 静默失败由调用方处理
+  }
+  return {
+    ok: false,
+    status: 0,
+    text: '',
+  }
+}
+
+/**
+ * 向目标思源实例写入指定工作空间文件（/api/file/putFile）
+ * 支持 Mixed Content 自动经由内核代理转发 multipart/form-data。
+ */
+export async function putFileToTarget(
+  targetUrl: string,
+  token: string | undefined,
+  filePath: string,
+  content: Blob | string,
+  filename: string,
+  timeoutMs = 30000,
+): Promise<{ ok: boolean, status: number, errorMsg?: string }> {
+  const cleanUrl = cleanBaseUrl(targetUrl)
+  const blob = typeof content === 'string'
+    ? new Blob([content], { type: 'application/json' })
+    : content
+
+  if (isMixedContent(cleanUrl)) {
+    return putFileViaKernelProxy(cleanUrl, token, filePath, blob, filename, timeoutMs)
+  }
+
+  const formData = new FormData()
+  formData.append('path', filePath)
+  formData.append('isDir', 'false')
+  formData.append('modTime', String(Date.now()))
+  formData.append('file', blob, filename)
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${cleanUrl}/api/file/putFile`, {
+      method: 'POST',
+      headers: createHeaders(token),
+      body: formData,
+      signal: controller.signal,
+    })
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        errorMsg: `HTTP ${res.status}`,
+      }
+    }
+
+    const json = await res.json().catch(() => null)
+    if (!json || json.code !== 0) {
+      return {
+        ok: false,
+        status: res.status,
+        errorMsg: json?.msg || '未知错误',
+      }
+    }
+
+    return {
+      ok: true,
+      status: res.status,
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return {
+        ok: false,
+        status: 0,
+        errorMsg: `写入文件超时（${Math.round(timeoutMs / 1000)} 秒）`,
+      }
+    }
+    if (err instanceof TypeError) {
+      return putFileViaKernelProxy(cleanUrl, token, filePath, blob, filename, timeoutMs)
+    }
+    return {
+      ok: false,
+      status: 0,
+      errorMsg: err?.message || String(err),
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function putFileViaKernelProxy(
+  cleanUrl: string,
+  token: string | undefined,
+  filePath: string,
+  blob: Blob,
+  filename: string,
+  timeoutMs: number,
+): Promise<{ ok: boolean, status: number, errorMsg?: string }> {
+  const boundary = `----WebKitFormBoundary${Math.random().toString(36).substring(2)}${Date.now().toString(36)}`
+  const arrayBuffer = await blob.arrayBuffer()
+  const fileBytes = new Uint8Array(arrayBuffer)
+  const modTime = String(Date.now())
+
+  const encoder = new TextEncoder()
+  const part1 = encoder.encode(
+    `--${boundary}\r\nContent-Disposition: form-data; name="path"\r\n\r\n${filePath}\r\n`
+    + `--${boundary}\r\nContent-Disposition: form-data; name="isDir"\r\n\r\nfalse\r\n`
+    + `--${boundary}\r\nContent-Disposition: form-data; name="modTime"\r\n\r\n${modTime}\r\n`
+    + `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`,
+  )
+  const part2 = encoder.encode(`\r\n--${boundary}--\r\n`)
+
+  const totalLen = part1.length + fileBytes.length + part2.length
+  const combined = new Uint8Array(totalLen)
+  combined.set(part1, 0)
+  combined.set(fileBytes, part1.length)
+  combined.set(part2, part1.length + fileBytes.length)
+
+  let binary = ''
+  const chunkSize = 8192
+  for (let i = 0; i < combined.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, Array.from(combined.subarray(i, i + chunkSize)))
+  }
+  const base64Data = btoa(binary)
+
+  const headerPairs: Array<Record<string, string>> = []
+  if (token && token.trim()) {
+    headerPairs.push({ Authorization: `Token ${token.trim()}` })
+  }
+
+  try {
+    const proxyRes: any = await fetchSyncPost('/api/network/forwardProxy', {
+      url: `${cleanUrl}/api/file/putFile`,
+      method: 'POST',
+      timeout: timeoutMs,
+      contentType: `multipart/form-data; boundary=${boundary}`,
+      payloadEncoding: 'base64',
+      payload: base64Data,
+      headers: headerPairs,
+    })
+
+    if (!proxyRes || proxyRes.code !== 0 || !proxyRes.data) {
+      return {
+        ok: false,
+        status: 0,
+        errorMsg: proxyRes?.msg || '内核代理转发失败',
+      }
+    }
+
+    let putJson: any = null
+    try {
+      putJson = typeof proxyRes.data.body === 'string' ? JSON.parse(proxyRes.data.body) : proxyRes.data.body
+    } catch {}
+
+    if (!putJson || putJson.code !== 0) {
+      return {
+        ok: false,
+        status: proxyRes.data.status || 0,
+        errorMsg: putJson?.msg || '目标实例写入文件失败',
+      }
+    }
+
+    return {
+      ok: true,
+      status: proxyRes.data.status || 200,
+    }
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 0,
+      errorMsg: err?.message || String(err),
+    }
+  }
+}

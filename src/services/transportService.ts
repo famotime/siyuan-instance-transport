@@ -35,9 +35,11 @@ export {
 export {
   cleanBaseUrl,
   createHeaders,
+  getFileFromTarget,
   isMixedContent,
   isStaleTokenError,
   postToTarget,
+  putFileToTarget,
   STALE_TOKEN_HINT,
 } from '@/services/targetClient'
 
@@ -59,6 +61,8 @@ export interface TransportOptions {
   movePollTimeoutMs?: number
   /** 批量传送进度回调（文本将原地更新到进度消息） */
   onProgress?: (text: string) => void
+  /** 导入并定位新文档后、通知完成前的扩展钩子（用于数据库覆盖重绑等后置处理） */
+  onAfterImport?: (importedDocIds: string[]) => Promise<void>
 }
 
 /**
@@ -845,6 +849,11 @@ export async function transportDoc(
     }
   }
 
+  // 4.5. 执行导入后置钩子（例如属性视图覆盖、备份与重绑）
+  if (options?.onAfterImport) {
+    await options.onAfterImport([importedNode.id])
+  }
+
   // 5. 联动优化：重载目标端文件树与界面，并推送包含准确保存路径的通知
   await notifyAndReload(cleanUrl, config, docTitle, finalDocHPath)
   // 编排全部完成，清除尝试记录
@@ -994,8 +1003,10 @@ export async function transportDocs(
     attempt.phase = 'uploaded'
   }
 
-  // 4. 若目标保存位置不是根节点，解析目标端真正新生成的所有文档 ID 并批量移动
-  if (targetInfo.targetID && targetInfo.targetID !== config.targetNotebookId) {
+  // 4. 定位目标端真正新生成的所有文档 ID；若目标非根节点则批量移动，若有 onAfterImport 则传入后置钩子
+  const locatedDocIds: string[] = []
+  const needMove = Boolean(targetInfo.targetID && targetInfo.targetID !== config.targetNotebookId)
+  if (needMove || options?.onAfterImport) {
     const targetDocIdsToMove: string[] = []
     const pollFailures: string[] = []
     const validTitles = docTitles.filter(Boolean)
@@ -1016,8 +1027,9 @@ export async function transportDocs(
           options?.pollIntervalMs ?? 200,
         )
         locatedCount += 1
+        locatedDocIds.push(node.id)
         // 已处于目标路径下的（重试前已移动成功）不再重复移动
-        if (targetInfo.hpath === '/' || !node.hpath.startsWith(`${targetInfo.hpath}/`)) {
+        if (needMove && (targetInfo.hpath === '/' || !node.hpath.startsWith(`${targetInfo.hpath}/`))) {
           targetDocIdsToMove.push(node.id)
         }
         // 记录已找到的 ID，防止批量中有同名文档时重复匹配
@@ -1029,11 +1041,11 @@ export async function transportDocs(
       options?.onProgress?.(`[传送门] 正在定位目标文档 (${locatedCount}/${validTitles.length})...`)
     }
 
-    if (targetDocIdsToMove.length > 0) {
+    if (needMove && targetDocIdsToMove.length > 0) {
       await moveDocsByID(cleanUrl, config.apiToken, targetDocIdsToMove, targetInfo.targetID)
     }
 
-    if (pollFailures.length > 0) {
+    if (needMove && pollFailures.length > 0) {
       const failedDesc = pollFailures.map((t) => `《${t}》`).join('、')
       if (pollFailures.length === validTitles.length) {
         // 全部定位失败：文档滞留在目标笔记本根目录，保留记录交由重试重新定位
@@ -1044,6 +1056,11 @@ export async function transportDocs(
       options?.onProgress?.(warning)
       console.warn(`批量传送部分文档未移动至目标路径: ${pollFailures.join('、')}`)
     }
+  }
+
+  // 4.5. 执行导入后置钩子（例如属性视图覆盖、备份与重绑）
+  if (options?.onAfterImport && locatedDocIds.length > 0) {
+    await options.onAfterImport(locatedDocIds)
   }
 
   const titleDesc = `共 ${docIds.length} 篇文档`

@@ -1,3 +1,7 @@
+import type {
+  AttributeViewConflict,
+  AttributeViewResolutionMap,
+} from './types/attributeView'
 import type { TargetInstanceConfig } from './types/transport'
 import {
   Dialog,
@@ -5,6 +9,7 @@ import {
   Plugin,
 } from 'siyuan'
 import { createApp } from 'vue'
+import AttributeViewConflictDialog from './components/AttributeViewConflictDialog.vue'
 import SettingDialog from './components/SettingDialog.vue'
 
 let pluginInstance: Plugin | null = null
@@ -76,4 +81,59 @@ export function openSettingDialog(
   vueApp.mount(mountTarget)
 
   return dialog
+}
+
+/**
+ * 弹出数据库冲突对比弹窗，等待用户选择覆盖、复制数据库发送或取消发送。
+ * 用户取消或直接关闭弹窗时返回 null。
+ */
+export function openAttributeViewConflictDialog(
+  conflicts: AttributeViewConflict[],
+): Promise<AttributeViewResolutionMap | null> {
+  return new Promise((resolve) => {
+    const isMobile = getFrontend() === 'mobile' || getFrontend() === 'browser-mobile'
+    const mountId = `instance-transport-av-conflict-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    let settled = false
+    let vueApp: any = null
+
+    const finish = (result: AttributeViewResolutionMap | null) => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+
+    const dialog = new Dialog({
+      title: '传送门：检测到重复数据库',
+      content: `<div id="${mountId}"></div>`,
+      width: isMobile ? '94vw' : '640px',
+      destroyCallback: () => {
+        if (vueApp) {
+          vueApp.unmount()
+          vueApp = null
+        }
+        finish(null)
+      },
+    })
+
+    const mountTarget = dialog.element.querySelector(`#${mountId}`)
+    if (!mountTarget) {
+      dialog.destroy()
+      finish(null)
+      return
+    }
+
+    vueApp = createApp(AttributeViewConflictDialog, {
+      conflicts,
+      onConfirm: (resolutions: AttributeViewResolutionMap) => {
+        finish(resolutions)
+        dialog.destroy()
+      },
+      onCancel: () => {
+        finish(null)
+        dialog.destroy()
+      },
+    })
+
+    vueApp.mount(mountTarget)
+  })
 }

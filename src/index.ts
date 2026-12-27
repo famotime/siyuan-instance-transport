@@ -3,6 +3,10 @@ import type {
   TPluginDataChangeReason,
 } from 'siyuan'
 import type {
+  AttributeViewOverwriteSummary,
+  AttributeViewResolutionMap,
+} from '@/types/attributeView'
+import type {
   TargetInstanceConfig,
   TargetNotebook,
 } from '@/types/transport'
@@ -15,7 +19,15 @@ import {
   showMessage,
 } from 'siyuan'
 import PluginInfoString from '@/../plugin.json'
-import { openSettingDialog } from '@/main'
+import {
+  openAttributeViewConflictDialog,
+  openSettingDialog,
+} from '@/main'
+import {
+  applyAttributeViewOverwrites,
+  collectDocAttributeViewIds,
+  detectAttributeViewConflicts,
+} from '@/services/attributeViewService'
 import {
   isStaleTokenError,
   TransportService,
@@ -141,7 +153,6 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   async onLayoutReady() {
-    console.log(`[${this.name}] Portal (Instance Transport) Plugin is ready.`)
     if (this.config.autoDetect && this.config.targetUrl) {
       void this.ensureTargetReachableOnReady()
     }
@@ -166,7 +177,6 @@ export default class InstanceTransportPlugin extends Plugin {
       if (!this.config.autoDetect || this.config.targetUrl !== initialUrl) {
         return
       }
-      console.log(`[传送门] 启动检测发现原目标实例 (${initialUrl}) 不可达，后台自动重新探测...`)
       await this.redetectAndUpdateTarget()
     } catch (e) {
       console.warn('[传送门] 启动静默探测异常:', e)
@@ -176,14 +186,12 @@ export default class InstanceTransportPlugin extends Plugin {
   /**
    * 数据变更生命周期回调
    */
-  async onDataChanged(reason?: TPluginDataChangeReason): Promise<void> {
-    console.log(`[${this.name}] onDataChanged triggered with reason:`, reason)
+  async onDataChanged(_reason?: TPluginDataChangeReason): Promise<void> {
     await this.loadPluginConfig()
   }
 
   onunload() {
     this.isUnloaded = true
-    console.log(`[${this.name}] unloaded.`)
   }
 
   /**
@@ -320,7 +328,6 @@ export default class InstanceTransportPlugin extends Plugin {
     }
 
     try {
-      console.log('[传送门] 正在自动重新探测可用的思源实例...')
       const discoveredList = await TransportService.autoDiscoverInstances(undefined, undefined, this.config.targetUrl)
       if (!discoveredList || discoveredList.length === 0) {
         console.warn('[传送门] 自动重新探测未发现任何可用思源实例')
@@ -354,8 +361,6 @@ export default class InstanceTransportPlugin extends Plugin {
           }
 
           if (notebooks && notebooks.length > 0) {
-            console.log(`[传送门] 重新探测成功连通实例: ${instance.url}`)
-
             // 组装新配置快照，连接测试通过后整体持久化，不再直接变异内存配置
             // （savePluginConfig 先落盘后更新内存，落盘失败时内存保持原状可继续重试）
             const nextConfig: TargetInstanceConfig = {
@@ -483,6 +488,112 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   /**
+   * 传送前检查待发送文档是否包含数据库，并在目标端发现重复时弹出对比决策框
+   */
+  private async prepareAttributeViewSync(docIds: string[]): Promise<{
+    cancelled: boolean
+    onAfterImport?: (importedDocIds: string[]) => Promise<void>
+    getSummarySuffix: () => string
+  }> {
+    let overwriteSummary: AttributeViewOverwriteSummary | null = null
+    const getSummarySuffix = (): string => {
+      if (!overwriteSummary) return ''
+      const parts: string[] = []
+      if (overwriteSummary.overwrittenCount > 0) {
+        parts.push(`覆盖 ${overwriteSummary.overwrittenCount} 个数据库`)
+      }
+      if (overwriteSummary.copiedCount > 0) {
+        parts.push(`复制 ${overwriteSummary.copiedCount} 个数据库`)
+      }
+      if (overwriteSummary.backupPaths.length > 0) {
+        parts.push(`已生成 ${overwriteSummary.backupPaths.length} 份本地备份`)
+      }
+      let suffix = parts.length ? `\n数据库处理：${parts.join('，')}` : ''
+      if (overwriteSummary.warnings.length > 0) {
+        suffix += `\n注意：${overwriteSummary.warnings.join('；')}`
+      }
+      return suffix
+    }
+
+    const collected = await collectDocAttributeViewIds(docIds)
+    if (!collected.allAvIds.length) {
+      return {
+        cancelled: false,
+        getSummarySuffix,
+      }
+    }
+
+    let conflicts
+    try {
+      conflicts = await detectAttributeViewConflicts(collected, this.config)
+    } catch (err: any) {
+      const continueAsCopy = await new Promise<boolean>((resolve) => {
+        confirm(
+          '传送门：数据库冲突检测失败',
+          `检测目标实例中的重复数据库时出错：${err?.message || err}\n是否仍以「复制数据库发送」方式继续传送？`,
+          () => resolve(true),
+          () => resolve(false),
+        )
+      })
+      if (!continueAsCopy) {
+        showMessage('已取消传送', 3000, 'info')
+        return {
+          cancelled: true,
+          getSummarySuffix,
+        }
+      }
+      return {
+        cancelled: false,
+        getSummarySuffix,
+      }
+    }
+
+    if (!conflicts.length) {
+      return {
+        cancelled: false,
+        getSummarySuffix,
+      }
+    }
+
+    const resolutions: AttributeViewResolutionMap | null = await openAttributeViewConflictDialog(conflicts)
+    if (!resolutions) {
+      showMessage('已取消传送', 3000, 'info')
+      return {
+        cancelled: true,
+        getSummarySuffix,
+      }
+    }
+
+    const hasOverwrite = Object.values(resolutions).some((r) => r.action === 'overwrite' && r.targetAvId)
+    const copiedCount = Object.values(resolutions).filter((r) => r.action === 'copy').length
+    if (!hasOverwrite) {
+      overwriteSummary = {
+        overwrittenCount: 0,
+        copiedCount,
+        backupPaths: [],
+        warnings: [],
+      }
+      return {
+        cancelled: false,
+        getSummarySuffix,
+      }
+    }
+
+    return {
+      cancelled: false,
+      onAfterImport: async (importedDocIds: string[]) => {
+        overwriteSummary = await applyAttributeViewOverwrites(
+          importedDocIds,
+          collected,
+          resolutions,
+          this.config,
+        )
+      },
+      getSummarySuffix,
+    }
+  }
+
+  /**
    * 处理单篇文档的一键传送
    */
   private async handleTransportDoc(docId: string) {
@@ -490,13 +601,24 @@ export default class InstanceTransportPlugin extends Plugin {
       return
     }
 
+    const avPlan = await this.prepareAttributeViewSync([docId])
+    if (avPlan.cancelled) {
+      return
+    }
+
     const docTitle = await this.getDocTitle(docId)
     await this.runTransportFlow({
       progressText: `[传送门] 正在传送《${docTitle}》至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
-      action: () => TransportService.transportDoc(docId, docTitle, this.config),
-      // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置
+      action: () =>
+        TransportService.transportDoc(
+          docId,
+          docTitle,
+          this.config,
+          avPlan.onAfterImport ? { onAfterImport: avPlan.onAfterImport } : undefined,
+        ),
+      // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置与数据库覆盖摘要
       successText: (finalHPath) =>
-        `✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
+        `✓ [传送门] 文档《${docTitle}》已成功传送至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}${avPlan.getSummarySuffix()}`,
       errorLogLabel: '传送文档出错',
       errorMessageLabel: '传送失败',
     })
@@ -510,11 +632,20 @@ export default class InstanceTransportPlugin extends Plugin {
       return
     }
 
+    const avPlan = await this.prepareAttributeViewSync(docIds)
+    if (avPlan.cancelled) {
+      return
+    }
+
     await this.runTransportFlow({
       progressText: `[传送门] 正在批量传送 ${docIds.length} 篇文档至${this.getTargetName()} (${this.getInitialTargetLocation()})...`,
-      action: (onProgress) => TransportService.transportDocs(docIds, this.config, { onProgress }),
+      action: (onProgress) =>
+        TransportService.transportDocs(docIds, this.config, {
+          onProgress,
+          ...(avPlan.onAfterImport ? { onAfterImport: avPlan.onAfterImport } : {}),
+        }),
       successText: (finalHPath) =>
-        `✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}`,
+        `✓ [传送门] 已成功批量传送 ${docIds.length} 篇文档至 ${this.getTargetName()}\n保存位置: ${this.config.targetNotebookName || '默认笔记本'}${finalHPath}${avPlan.getSummarySuffix()}`,
       errorLogLabel: '批量传送文档出错',
       errorMessageLabel: '批量传送失败',
     })
