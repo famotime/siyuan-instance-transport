@@ -51,6 +51,28 @@ const STORAGE_NAME = 'transport-config.json'
 /** 进度消息安全兜底超时：编排意外挂起时强制关闭，避免 -1 消息永久滞留 */
 const PROGRESS_SAFETY_TIMEOUT_MS = 120000
 
+/**
+ * 格式化数据库覆盖/复制处理结果摘要（用于拼接在传送成功提示末尾）
+ */
+function formatAvOverwriteSummary(summary: AttributeViewOverwriteSummary | null): string {
+  if (!summary) return ''
+  const parts: string[] = []
+  if (summary.overwrittenCount > 0) {
+    parts.push(t('avSummaryOverwritten', { count: summary.overwrittenCount }))
+  }
+  if (summary.copiedCount > 0) {
+    parts.push(t('avSummaryCopied', { count: summary.copiedCount }))
+  }
+  if (summary.backupPaths.length > 0) {
+    parts.push(t('avSummaryBackups', { count: summary.backupPaths.length }))
+  }
+  let suffix = parts.length ? t('avSummaryPrefix', { parts: parts.join('，') }) : ''
+  if (summary.warnings.length > 0) {
+    suffix += t('avSummaryWarningPrefix', { warnings: summary.warnings.join('；') })
+  }
+  return suffix
+}
+
 let PluginInfo = {
   version: '',
 }
@@ -505,6 +527,9 @@ export default class InstanceTransportPlugin extends Plugin {
 
   /**
    * 传送前检查待发送文档是否包含数据库，并在目标端发现重复时弹出对比决策框
+   *
+   * 安全防护：记录规划时的目标实例地址与笔记本 ID；若后续因自动重探测
+   * 切换了目标，则跳过覆盖并写入警告，防止持旧实例的 `targetAvId` 误覆盖新实例。
    */
   private async prepareAttributeViewSync(docIds: string[]): Promise<{
     cancelled: boolean
@@ -512,24 +537,7 @@ export default class InstanceTransportPlugin extends Plugin {
     getSummarySuffix: () => string
   }> {
     let overwriteSummary: AttributeViewOverwriteSummary | null = null
-    const getSummarySuffix = (): string => {
-      if (!overwriteSummary) return ''
-      const parts: string[] = []
-      if (overwriteSummary.overwrittenCount > 0) {
-        parts.push(t('avSummaryOverwritten', { count: overwriteSummary.overwrittenCount }))
-      }
-      if (overwriteSummary.copiedCount > 0) {
-        parts.push(t('avSummaryCopied', { count: overwriteSummary.copiedCount }))
-      }
-      if (overwriteSummary.backupPaths.length > 0) {
-        parts.push(t('avSummaryBackups', { count: overwriteSummary.backupPaths.length }))
-      }
-      let suffix = parts.length ? t('avSummaryPrefix', { parts: parts.join('，') }) : ''
-      if (overwriteSummary.warnings.length > 0) {
-        suffix += t('avSummaryWarningPrefix', { warnings: overwriteSummary.warnings.join('；') })
-      }
-      return suffix
-    }
+    const getSummarySuffix = (): string => formatAvOverwriteSummary(overwriteSummary)
 
     const collected = await collectDocAttributeViewIds(docIds)
     if (!collected.allAvIds.length) {
@@ -595,9 +603,22 @@ export default class InstanceTransportPlugin extends Plugin {
       }
     }
 
+    const plannedTargetUrl = TransportService.cleanBaseUrl(this.config.targetUrl)
+    const plannedNotebookId = this.config.targetNotebookId
+
     return {
       cancelled: false,
       onAfterImport: async (importedDocIds: string[]) => {
+        const currentTargetUrl = TransportService.cleanBaseUrl(this.config.targetUrl)
+        if (currentTargetUrl !== plannedTargetUrl || this.config.targetNotebookId !== plannedNotebookId) {
+          overwriteSummary = {
+            overwrittenCount: 0,
+            copiedCount,
+            backupPaths: [],
+            warnings: [t('avOverwriteSkippedTargetChanged')],
+          }
+          return
+        }
         overwriteSummary = await applyAttributeViewOverwrites(
           importedDocIds,
           collected,
@@ -610,50 +631,21 @@ export default class InstanceTransportPlugin extends Plugin {
   }
 
   /**
-   * 处理单篇文档的一键传送
+   * 公共传送前置入口：配置校验 → 数据库冲突准备 → 取消检查 → 启动传送编排
    */
-  private async handleTransportDoc(docId: string) {
-    if (!this.checkConfigured()) {
-      return
-    }
-
-    const avPlan = await this.prepareAttributeViewSync([docId])
-    if (avPlan.cancelled) {
-      return
-    }
-
-    const docTitle = await this.getDocTitle(docId)
-    await this.runTransportFlow({
-      progressText: t('progressSingle', {
-        title: docTitle,
-        target: this.getTargetName(),
-        location: this.getInitialTargetLocation(),
-      }),
-      action: () =>
-        TransportService.transportDoc(
-          docId,
-          docTitle,
-          this.config,
-          avPlan.onAfterImport ? { onAfterImport: avPlan.onAfterImport } : undefined,
-        ),
-      // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置与数据库覆盖摘要
-      successText: (finalHPath) =>
-        t('successSingle', {
-          title: docTitle,
-          target: this.getTargetName(),
-          notebook: this.config.targetNotebookName || t('defaultNotebook'),
-          path: finalHPath,
-          avSummary: avPlan.getSummarySuffix(),
-        }),
-      errorLogLabel: '传送文档出错',
-      errorMessageLabel: t('errorSingleLabel'),
-    })
-  }
-
-  /**
-   * 处理多篇文档的批量传送
-   */
-  private async handleTransportDocs(docIds: string[]) {
+  private async executeTransportAction(
+    docIds: string[],
+    buildFlow: (avPlan: {
+      onAfterImport?: (importedDocIds: string[]) => Promise<void>
+      getSummarySuffix: () => string
+    }) => Promise<{
+      progressText: string
+      successText: (finalHPath: string) => string
+      action: (onProgress: (text: string) => void) => Promise<string>
+      errorLogLabel: string
+      errorMessageLabel: string
+    }>,
+  ): Promise<void> {
     if (!this.checkConfigured()) {
       return
     }
@@ -663,7 +655,49 @@ export default class InstanceTransportPlugin extends Plugin {
       return
     }
 
-    await this.runTransportFlow({
+    const flowOptions = await buildFlow(avPlan)
+    await this.runTransportFlow(flowOptions)
+  }
+
+  /**
+   * 处理单篇文档的一键传送
+   */
+  private async handleTransportDoc(docId: string) {
+    await this.executeTransportAction([docId], async (avPlan) => {
+      const docTitle = await this.getDocTitle(docId)
+      return {
+        progressText: t('progressSingle', {
+          title: docTitle,
+          target: this.getTargetName(),
+          location: this.getInitialTargetLocation(),
+        }),
+        action: () =>
+          TransportService.transportDoc(
+            docId,
+            docTitle,
+            this.config,
+            avPlan.onAfterImport ? { onAfterImport: avPlan.onAfterImport } : undefined,
+          ),
+        // 成功文案在动作完成后求值，以反映自动重探测可能更新的最新配置与数据库覆盖摘要
+        successText: (finalHPath) =>
+          t('successSingle', {
+            title: docTitle,
+            target: this.getTargetName(),
+            notebook: this.config.targetNotebookName || t('defaultNotebook'),
+            path: finalHPath,
+            avSummary: avPlan.getSummarySuffix(),
+          }),
+        errorLogLabel: '传送文档出错',
+        errorMessageLabel: t('errorSingleLabel'),
+      }
+    })
+  }
+
+  /**
+   * 处理多篇文档的批量传送
+   */
+  private async handleTransportDocs(docIds: string[]) {
+    await this.executeTransportAction(docIds, async (avPlan) => ({
       progressText: t('progressBatch', {
         count: docIds.length,
         target: this.getTargetName(),
@@ -684,7 +718,7 @@ export default class InstanceTransportPlugin extends Plugin {
         }),
       errorLogLabel: '批量传送文档出错',
       errorMessageLabel: t('errorBatchLabel'),
-    })
+    }))
   }
 
   /**

@@ -45,9 +45,9 @@
             </span>
             <span
               class="av-badge"
-              :class="`av-badge--${getActiveCandidate(conflict).matchReason}`"
+              :class="`av-badge--${activeCandidates[conflict.sourceAvId].matchReason}`"
             >
-              {{ formatMatchReason(getActiveCandidate(conflict).matchReason) }}
+              {{ formatMatchReason(activeCandidates[conflict.sourceAvId].matchReason) }}
             </span>
             <span
               v-if="!conflict.isDirect"
@@ -93,60 +93,60 @@
                 {{ conflict.source.id }}
               </td>
               <td class="av-mono">
-                {{ getActiveCandidate(conflict).target.id }}
+                {{ activeCandidates[conflict.sourceAvId].target.id }}
               </td>
             </tr>
             <tr>
               <td>{{ t('avCompareRowLocation') }}</td>
               <td>{{ t('avCompareSourceLocation') }}</td>
-              <td>{{ getActiveCandidate(conflict).target.hPath || t('avCompareUnknownLocation') }}</td>
+              <td>{{ activeCandidates[conflict.sourceAvId].target.hPath || t('avCompareUnknownLocation') }}</td>
             </tr>
             <tr>
               <td>{{ t('avCompareRowFields') }}</td>
               <td>{{ conflict.source.fields.length }}</td>
-              <td>{{ getActiveCandidate(conflict).target.fields.length }}</td>
+              <td>{{ activeCandidates[conflict.sourceAvId].target.fields.length }}</td>
             </tr>
             <tr>
               <td>{{ t('avCompareRowRows') }}</td>
               <td>{{ conflict.source.rowCount }}</td>
               <td>
-                {{ getActiveCandidate(conflict).target.rowCount }}
+                {{ activeCandidates[conflict.sourceAvId].target.rowCount }}
                 <span
-                  v-if="getActiveCandidate(conflict).diff.rowCountDelta !== 0"
+                  v-if="activeCandidates[conflict.sourceAvId].diff.rowCountDelta !== 0"
                   class="av-delta"
                 >
-                  ({{ formatDelta(getActiveCandidate(conflict).diff.rowCountDelta) }})
+                  ({{ formatDelta(activeCandidates[conflict.sourceAvId].diff.rowCountDelta) }})
                 </span>
               </td>
             </tr>
             <tr>
               <td>{{ t('avCompareRowViews') }}</td>
               <td>{{ formatViews(conflict.source.views) }}</td>
-              <td>{{ formatViews(getActiveCandidate(conflict).target.views) }}</td>
+              <td>{{ formatViews(activeCandidates[conflict.sourceAvId].target.views) }}</td>
             </tr>
           </tbody>
         </table>
 
         <div
-          v-if="hasFieldDiff(getActiveCandidate(conflict))"
+          v-if="hasFieldDiff(activeCandidates[conflict.sourceAvId])"
           class="av-diff-tags"
         >
           <span
-            v-for="name in getActiveCandidate(conflict).diff.addedFields"
+            v-for="name in activeCandidates[conflict.sourceAvId].diff.addedFields"
             :key="`add-${name}`"
             class="av-diff-tag av-diff-tag--add"
           >
             {{ t('avDiffAdded', { name }) }}
           </span>
           <span
-            v-for="name in getActiveCandidate(conflict).diff.removedFields"
+            v-for="name in activeCandidates[conflict.sourceAvId].diff.removedFields"
             :key="`rm-${name}`"
             class="av-diff-tag av-diff-tag--remove"
           >
             {{ t('avDiffRemoved', { name }) }}
           </span>
           <span
-            v-for="chg in getActiveCandidate(conflict).diff.changedFields"
+            v-for="chg in activeCandidates[conflict.sourceAvId].diff.changedFields"
             :key="`chg-${chg.name}`"
             class="av-diff-tag av-diff-tag--change"
           >
@@ -163,10 +163,10 @@
           {{ t('avEncryptedWarning') }}
         </div>
         <div
-          v-else-if="(getActiveCandidate(conflict).target.refBlockCount || 0) > 1"
+          v-else-if="(activeCandidates[conflict.sourceAvId].target.refBlockCount || 0) > 1"
           class="av-info-bar"
         >
-          {{ t('avRefBlockInfo', { count: getActiveCandidate(conflict).target.refBlockCount || 0 }) }}
+          {{ t('avRefBlockInfo', { count: activeCandidates[conflict.sourceAvId].target.refBlockCount || 0 }) }}
         </div>
 
         <div
@@ -249,14 +249,11 @@ import type {
   AttributeViewResolutionMap,
   AttributeViewViewSummary,
 } from '@/types/attributeView'
+import type { I18nKey } from '@/utils/i18n'
 import {
   computed,
   reactive,
 } from 'vue'
-import {
-  AV_FIELD_TYPE_LABELS,
-  AV_LAYOUT_LABELS,
-} from '@/services/attributeViewService'
 import { t } from '@/utils/i18n'
 
 const props = defineProps<{
@@ -265,11 +262,40 @@ const props = defineProps<{
   onCancel: () => void
 }>()
 
+const LAYOUT_I18N_KEYS: Record<string, I18nKey> = {
+  table: 'avLayoutTable',
+  kanban: 'avLayoutKanban',
+  gallery: 'avLayoutGallery',
+  list: 'avLayoutList',
+  calendar: 'avLayoutCalendar',
+}
+
+const FIELD_TYPE_I18N_KEYS: Record<string, I18nKey> = {
+  block: 'avFieldBlock',
+  text: 'avFieldText',
+  number: 'avFieldNumber',
+  date: 'avFieldDate',
+  select: 'avFieldSelect',
+  mSelect: 'avFieldMSelect',
+  url: 'avFieldUrl',
+  email: 'avFieldEmail',
+  phone: 'avFieldPhone',
+  location: 'avFieldLocation',
+  mAsset: 'avFieldMAsset',
+  template: 'avFieldTemplate',
+  created: 'avFieldCreated',
+  updated: 'avFieldUpdated',
+  checkbox: 'avFieldCheckbox',
+  relation: 'avFieldRelation',
+  rollup: 'avFieldRollup',
+  lineNumber: 'avFieldLineNumber',
+}
+
 const selections = reactive<AttributeViewResolutionMap>({})
 for (const conflict of props.conflicts) {
   const firstCandidate = conflict.candidates[0]
   selections[conflict.sourceAvId] = {
-    action: conflict.encryptedRestricted ? 'copy' : 'copy',
+    action: 'copy',
     targetAvId: firstCandidate?.target.id,
   }
 }
@@ -278,13 +304,17 @@ const allEncryptedRestricted = computed(() =>
   props.conflicts.every((c) => c.encryptedRestricted),
 )
 
+const activeCandidates = computed<Record<string, AttributeViewCandidate>>(() => {
+  const map: Record<string, AttributeViewCandidate> = {}
+  for (const conflict of props.conflicts) {
+    const targetId = getSelectedTargetId(conflict)
+    map[conflict.sourceAvId] = conflict.candidates.find((c) => c.target.id === targetId) || conflict.candidates[0]
+  }
+  return map
+})
+
 function getSelectedTargetId(conflict: AttributeViewConflict): string {
   return selections[conflict.sourceAvId]?.targetAvId || conflict.candidates[0]?.target.id || ''
-}
-
-function getActiveCandidate(conflict: AttributeViewConflict): AttributeViewCandidate {
-  const targetId = getSelectedTargetId(conflict)
-  return conflict.candidates.find((c) => c.target.id === targetId) || conflict.candidates[0]
 }
 
 function getAction(conflict: AttributeViewConflict): AttributeViewAction {
@@ -315,23 +345,32 @@ function applyAll(action: AttributeViewAction): void {
 }
 
 function formatMatchReason(reason: AttributeViewMatchReason): string {
-  if (reason === 'id_and_name') return 'ID 与名称相同'
-  if (reason === 'id') return 'ID 相同'
-  return '名称相同'
+  if (reason === 'id_and_name') return t('avMatchIdAndName')
+  if (reason === 'id') return t('avMatchId')
+  return t('avMatchName')
 }
 
 function formatFieldType(type: string): string {
-  return AV_FIELD_TYPE_LABELS[type] || type || '未知'
+  const key = FIELD_TYPE_I18N_KEYS[type]
+  return key ? t(key) : (type || t('avUnknownFieldType'))
 }
 
 function formatViews(views: AttributeViewViewSummary[]): string {
-  if (!views.length) return '0 个'
-  const labels = views.map((v) => AV_LAYOUT_LABELS[v.type] || v.type || '视图')
-  return `${views.length} 个（${labels.join('、')}）`
+  if (!views.length) return t('avViewsEmpty')
+  const labels = views.map((v) => {
+    const key = LAYOUT_I18N_KEYS[v.type]
+    return key ? t(key) : (v.type || t('avViewTypeFallback'))
+  })
+  return t('avViewsSummary', {
+    count: views.length,
+    labels: labels.join('、'),
+  })
 }
 
 function formatDelta(delta: number): string {
-  return delta > 0 ? `源端多 ${delta} 行` : `源端少 ${Math.abs(delta)} 行`
+  return delta > 0
+    ? t('avDeltaMore', { count: delta })
+    : t('avDeltaLess', { count: Math.abs(delta) })
 }
 
 function hasFieldDiff(candidate: AttributeViewCandidate): boolean {

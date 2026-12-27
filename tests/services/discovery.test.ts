@@ -194,6 +194,25 @@ describe('checkIsSiyuanInstance（单实例探测与鉴权甄别）', () => {
     expect(result?.url).toBe('http://192.168.1.5:6806')
   })
 
+  it('域名中包含 127.0.0.1 子串时不得误判为本机，0.0.0.0 识别为本机', async () => {
+    stubDiscoveryFetch([
+      {
+        host: '127.0.0.1.example.com',
+        port: 6806,
+      },
+      {
+        host: '0.0.0.0',
+        port: 6807,
+      },
+    ], [])
+
+    const fakeLocal = await checkIsSiyuanInstance('http://127.0.0.1.example.com:6806')
+    expect(fakeLocal?.isLocal).toBe(false)
+
+    const anyLocal = await checkIsSiyuanInstance('http://0.0.0.0:6807')
+    expect(anyLocal?.isLocal).toBe(true)
+  })
+
   it('响应为非 JSON 内容（非思源服务）返回 null', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,

@@ -2,111 +2,76 @@
 
 ## 1. 项目快照
 
-- 生成日期：2026-11-19
-- 范围：`siyuan-instance-transport` 全仓库（思源笔记插件：跨实例文档传送）
-- 目标：在不改变用户可见行为的前提下，拆分巨型服务类、消除跨文件重复逻辑、清理死代码，并建立可持续的自动化测试基础设施
-- 文档刷新目标：`docs/project-structure.md`（新建，当前 `docs/` 为空）、`README.md`
+- 生成日期：2026-12-27
+- 范围：`siyuan-instance-transport` 全仓库（思源笔记插件 v0.9.0：跨实例文档与数据库传送）
+- 目标：在保持既有用户可见行为与公开导出兼容的前提下，拆分新一轮功能迭代后膨胀的核心服务、消除跨文件重复传输/错误解析逻辑、收紧跨实例重探测时的数据库覆盖安全性，并清理 UI 组件中的冗余与国际化缺口
+- 基线状态：工作树干净（`master @ be332f3`）；`pnpm test` **158 passed**（11 文件）、`pnpm typecheck` 通过、`pnpm lint` 通过
+- 文档刷新目标：`docs/project-structure.md`、`README.md`（若无用户可见变更则在确认后说明无需改动或同步结构/命令）、`AGENTS.md`（精简核对）
+
+> 说明：上一轮重构（`RF-001`~`RF-006`）、隐式状态机修复轮（`SM-01`~`SM-19`）与遗留项改进轮已全部完成并合入 Git 历史（2026-11-19 ~ 2026-11-20），本次计划针对 v0.9.0 引入数据库同步、多语言与文件传输扩展后的最新代码现状。
 
 ## 2. 架构与模块分析
 
 | 模块 | 关键文件 | 当前职责 | 主要痛点 | 测试覆盖情况 |
 | --- | --- | --- | --- | --- |
-| 插件入口/生命周期 | `src/index.ts`（499 行） | 平台探测、eventBus 菜单注册、配置加载保存、活动文档 DOM 解析、自动重探测、传送编排、消息提示 | ① `getActiveDocId` ~80 行 DOM 探测逻辑内联在插件类中，不可测；② `handleTransportDoc`/`handleTransportDocs` 两段几乎相同的"通知→执行→成功/失败→finally 清理"编排重复；③ `redetectAndUpdateTarget`（~70 行）业务逻辑紧耦合 `showMessage`/`savePluginConfig`；④ 平台字段 `isBrowser/isLocal/isElectron/isInWindow/platform` 赋值后全项目零读取（死代码），`@electron/remote` 探测同样无消费 | 无 |
-| 核心服务 | `src/services/transportService.ts`（1203 行） | 全部业务逻辑的静态类：HTTP 传输层（直连 fetch + 内核代理兜底 + Mixed Content 处理）、multipart 上传（含手工拼边界 base64 代理上传）、目标文件树操作、传送编排、目标端联动、实例探测（本机端口/LAN 扫描） | ① 单文件混合 4 类关注点（传输层 / 上传 / 编排 / 探测）；② 编排步骤（校验 URL→ensurePath→记录已有 ID→export→fetch zip→importSY→poll 新节点→move→notify）在 `transportDoc` 与 `transportDocs` 中大量重复；③ "清空 API Token" 401 容错魔法字符串散布 3 处（本文件 276 行、`SettingDialog.vue` 341 行、`index.ts` 355 行）；④ 端口/回环归一化逻辑在 `isCurrentInstance` 与 `autoDiscoverInstances#getEndpointKey` 重复 | 无 |
-| UI 设置面板 | `src/components/SettingDialog.vue`（823 行：模板 250 + 脚本 260 + 样式 310） | 配置表单、连接测试、自动探测交互、多实例选择、自动保存 | ① `testAndFetchNotebooks` 中"匹配笔记本 ID→同步名称否则选第一个"分支完整重复两次（正常流 + 401 清 Token 重试流）；② 401 容错逻辑与 `index.ts`、`transportService.ts` 重复；③ UI 文案硬编码中文，`src/i18n/*.json` 存在但代码中未使用 `this.i18n`（维持现状，不在本次范围） | 无 |
-| 弹窗生命周期 | `src/main.ts`（75 行） | `openSettingDialog` 创建/复用 Dialog + Vue app 挂载卸载；模块级单例 `pluginInstance/activeSettingDialog/activeVueApp` | `getPlugin()` 非空断言在未 `setPlugin` 时运行时炸（调用方已 try/catch，风险低）；模块级可变状态属模板惯例，暂不动 | 无 |
-| API 封装（死代码） | `src/api.ts`（546 行） | frostime 模板复制的全套内核 API 封装 | **全仓库零引用**（grep 确认无任何 `from '@/api'`）；项目实际直用 `fetchSyncPost` | 无 |
-| 内核插件（模板示例） | `src/kernel.ts`（221 行） | 模板自带内核插件示例（echo RPC、agent capability、私有路由 echo） | 内容与"传送门"功能完全无关，但 `plugin.json` 声明 `kernels: ["all"]` 且 `vite.config.ts` lib entry 包含 kernel —— 是否保留需用户决策 | 无 |
-| 死工具 | `src/utils/index.ts`（8 行）、`src/App.vue`（13 行） | 未使用的 Vue 挂载工具、空根组件 | **全仓库零引用** | 无 |
-| 类型与边界 | `src/types/transport.ts`（65 行）、`types/api.d.ts`、`types/index.d.ts` | 配置/笔记本/实例类型 + 全局 API 类型 | 清晰，无需调整 | 无 |
-| 测试 | 无 `tests/` 目录，无 test script，无测试依赖 | — | **全项目零测试覆盖**，所有重构条目的前置缺口 | — |
-
-工具链现状：Node v22.18.0 / pnpm 10.18.3 / Vite 6 / TypeScript 5 / `"type": "module"`；`pnpm build` 已含 verify-package 校验，`pnpm typecheck` 可用。
+| 目标端传输层 | `src/services/targetClient.ts`（472 行） | `postToTarget` / `getFileFromTarget` / `putFileToTarget`（直连 fetch + Mixed Content/CORS 内核代理降级）、`STALE_TOKEN_HINT` / `isStaleTokenError`、`cleanBaseUrl` / `createHeaders` / `isMixedContent` | ① `putFileViaKernelProxy` 与 `transportService.ts#uploadSYViaProxy` 逐行重复手工 multipart/form-data 拼接与 base64 分块编码；② `/api/file/getFile` 业务错误体判定逻辑在本文件 2 处与 `attributeViewService.ts` 1 处共重复 3 次；③ `getFileFromTarget` catch 未区分 `AbortError`（超时会再走代理双倍等待） | 仅间接覆盖 `postToTarget` 与 `isStaleTokenError`；`getFileFromTarget` / `putFileToTarget` **无专项单元测试** |
+| 传送编排服务 | `src/services/transportService.ts`（1123 行） | 导出下载与 `/api/import/importSY` 上传、模块级导入尝试幂等状态机、目标笔记本/文件树操作、`transportDoc` / `transportDocs` 编排、`TransportService` 兼容门面 | ① 单文件仍超 1100 行，混杂上传 / 状态机 / 目标文件树 / 编排 4 类职责；② `uploadSYViaProxy` 与 `targetClient.ts#putFileViaKernelProxy` 重复；③ `transportDoc`（160 行）与 `transportDocs`（204 行）重复配置校验与下载→上传→`UploadRejectedError` 清理阶段 | 强：`transportService.pure.test.ts`（11 用例）、`transportService.orchestration.test.ts`（43+ 用例） |
+| 属性视图（数据库）服务 | `src/services/attributeViewService.ts`（879 行） | 纯函数与标签常量（ID 校验/kramdown 提取与替换/摘要/diff/候选匹配/ID 改写）、源端与目标端冲突检测 I/O、备份与覆盖执行 | ① 单文件混杂纯函数层、检测查询层、覆盖执行层；② `fetchSourceAvJson` 重复 `/api/file/getFile` 业务错误体判定；③ `applyAttributeViewOverwrites` 单函数长达 179 行，内联三级临时库匹配闭包与 6 步单库覆盖流程 | 强：`attributeViewService.pure.test.ts`、`attributeViewService.orchestration.test.ts` |
+| 实例自动探测 | `src/services/discovery.ts`（355 行） | `checkIsSiyuanInstance`、`getLocalSiyuanPortsFromSystem`、`isCurrentInstance`、`autoDiscoverInstances` | ① `isLocal` 判定在文件内重复 4 次，其中 `checkIsSiyuanInstance` 使用 `.includes()` 未做 hostname 精确匹配；② 当前 origin/port 计算重复 2 次；③ `autoDiscoverInstances`（160 行）混杂去重收集器、本机端口探测、LAN 网段扫描 3 段逻辑 | 强：`discovery.test.ts`（28 用例） |
+| 插件入口与编排 | `src/index.ts`（701 行） | 生命周期、菜单/快捷键/顶栏注册、配置持久化与 revision 仲裁、自动重探测、进度消息生命周期、数据库同步准备、单篇/批量传送触发 | ① `prepareAttributeViewSync`（101 行）混杂汇总文案构造、源库收集、冲突检测、弹窗决策与 `onAfterImport`；② `handleTransportDoc` / `handleTransportDocs` 重复"配置检查→AV 准备→取消判断→`runTransportFlow`"模板；③ **隐患**：`onAfterImport` 动态读取 `this.config`，若重探测切换了目标实例，可能持旧实例的 `targetAvId` 误覆盖新实例 | 强：`index.transportFlow.test.ts`（15+ 用例） |
+| 设置面板 UI | `src/components/SettingDialog.vue`（695 行）及 `setting/` 3 个子组件（DiscoveryStatusBar / InstanceList / InfoTooltip） | 设置表单、防抖自动保存、连接测试、自动探测交互、子组件编排 | ① `testAndFetchNotebooks` 中正常流与 401 重试流的 `applyResult === 'kept'` 状态分支重复；② 快速端口预设 3 个按钮模板重复 | 强：`SettingDialog.test.ts` |
+| 数据库冲突弹窗 UI | `src/components/AttributeViewConflictDialog.vue`（595 行） | 冲突数据库对比表格、字段差异标签、单/批量决策与加密限制保护 | ① L269 存在死三元表达式 `conflict.encryptedRestricted ? 'copy' : 'copy'`；② 模板反复调用 `getActiveCandidate(conflict)`；③ `formatMatchReason` / `formatFieldType` / `formatViews` / `formatDelta` 硬编码中文，未接入已存在的 `i18n/zh-CN.json`、`i18n/en.json` | 中：`AttributeViewConflictDialog.test.ts`（3 用例） |
+| 弹窗生命周期与工具 | `src/main.ts`（144 行）、`src/utils/activeDoc.ts`（139 行）、`src/utils/i18n.ts`（28 行）、`src/utils/sql.ts`（10 行）、`src/types/*.ts` | 弹窗挂载/销毁、活动文档解析、i18n 插值、SQL 转义、领域类型定义 | 边界清晰，无需结构调整 | `activeDoc.test.ts`、`sql.test.ts` |
 
 ## 3. 按优先级排序的重构待办
 
 | ID | 优先级 | 模块/场景 | 涉及文件 | 重构目标 | 风险等级 | 重构前测试清单 | 文档影响 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RF-001 | P0 | 测试基础设施 | `package.json`、新增 `vitest.config.ts`、新增 `tests/` | 引入 vitest + happy-dom，添加 `pnpm test`（含 run/watch 两种）；配置 `@` 别名与 happy-dom 环境；为现存纯函数 `normalizePath`、`cleanBaseUrl`、`isMixedContent` 建立重构前基线测试 | 低 | - [x] `vitest run` 可执行并通过（新基建本身即为验证） | `README.md`：新增 Development/test 命令说明 | done |
-| RF-002 | P0 | 核心服务拆分 | `src/services/transportService.ts` → 新增 `src/services/targetClient.ts`、`src/services/discovery.ts`，`transportService.ts` 保留编排 | 按"传输层 / 探测 / 编排"拆为三模块：① `targetClient.ts`：`cleanBaseUrl`/`createHeaders`/`isMixedContent`/`postToTarget`/`postViaKernelProxy`；② `discovery.ts`：`checkIsSiyuanInstance`/`getLocalSiyuanPortsFromSystem`/`isCurrentInstance`/`autoDiscoverInstances`/`autoDiscoverInstance`；③ `transportService.ts` 保留上传与传送编排，从新模块导入传输层。对外符号全部保留重导出，`index.ts`/`SettingDialog.vue` 调用点零改动或仅改 import 源 | 中 | - [x] `normalizePath` 各形态（空/无斜杠/多斜杠/尾斜杠/反斜杠）；- [x] `cleanBaseUrl` 去尾斜杠与空白；- [x] `isMixedContent` HTTPS→HTTP 命中/未命中/HTTP 页面；- [x] `postToTarget`：JSON 成功、非 JSON、HTTP 非 2xx、Token 头、fetch 抛错降级内核代理、代理对象 body、代理失败；- [x] `fetchTargetNotebooks` 成功映射/过滤 closed/401 分支/业务 code 透传；- [x] `transportDoc` 编排（happy path/开关关闭/未配置引导/导出失败/下载失败/上传失败/导入失败/非根路径创建+移动/路径已存在）；- [x] `transportDocs` 单篇复用/多篇根路径/多篇非根路径移动/单标题失败不阻断/空数组 | `docs/project-structure.md`：模块清单更新；`README.md`：无用户可见变化不刷新 | done |
-| RF-003 | P0 | 401 Token 容错去重 | `src/services/transportService.ts`、`src/index.ts`、`src/components/SettingDialog.vue` | 将"清空 API Token"错误消息抽取为共享常量 + `isStaleTokenError(err)` 判定函数（放置于 `targetClient.ts` 或 `types/transport.ts` 邻近位置），三处判定统一替换；行为不变式：错误文案逐字节不变、三处触发条件不变 | 低-中 | - [ ] 消息常量与三处原字符串逐字节一致（快照断言）；- [ ] `isStaleTokenError` 对含该子串的错误返回 true、其他错误 false；- [ ] 回归：RF-002 的 `fetchTargetNotebooks` 401 分支测试仍通过 | `docs/project-structure.md`：新增符号说明 | pending |
-| RF-004 | P1 | 入口编排去重 + 活动文档解析抽离 | `src/index.ts`、新增 `src/utils/activeDoc.ts` | ① `handleTransportDoc`/`handleTransportDocs` 合并为单一私有编排方法（参数：通知文案、执行闭包、成功文案构造器）；② `getActiveDocId` 及其 `extractRootId`/候选选择器移入 `src/utils/activeDoc.ts` 导出纯函数，插件类仅调用；行为不变式：菜单文案、消息时序、快捷键行为、DOM 选择器优先级完全不变 | 中 | - [x] `extractRootIdFromElement`（happy-dom）：protyle 对象 rootID/options.blockId/标题节点/背景图/内容节点/任意 data-doc-id/无标记/空元素；- [x] `resolveActiveDocIdFromDom`：激活窗口优先/空 protyle 不阻断/面包屑/全局 data-doc-id/空 DOM；- [x] `resolveActiveDocId`：上下文优先、缺失回退 DOM；- [x] 编排合并后：进度提示→成功提示（含位置）→进度节点清理；失败→错误提示且清理；未配置→引导弹设置且不执行；命令上下文→正确传送 | `docs/project-structure.md`：新增 `utils/activeDoc.ts`；`README.md`：无用户可见变化 | done |
-| RF-005 | P1 | 设置面板笔记本同步去重 | `src/components/SettingDialog.vue` | `testAndFetchNotebooks` 中"同步匹配笔记本名称否则选中第一个"逻辑抽取为局部 `applyNotebookList(list)`，正常流与 401 重试流共用；顺带为 `getPlugin()` 增加空值防护注释级说明（不改行为）；行为不变式：状态文案、选中策略、自动保存时机不变 | 低 | - [x] 组件级验证：@vue/test-utils 挂载 + spy `fetchTargetNotebooks`（成功同步/未匹配选第一个/空列表/残留 Token 清除重试/普通失败保留 Token） | `docs/project-structure.md`：无结构性变化，仅备注 | done |
-| RF-006 | P2 | 死代码清理（待用户确认范围） | `src/api.ts`、`src/App.vue`、`src/utils/index.ts`、`src/index.ts`（平台字段）、可选 `src/kernel.ts` | ① 删除全仓库零引用的 `api.ts`（546 行）/`App.vue`/`utils/index.ts`；② 删除 `index.ts` 中零读取的平台字段 `isBrowser/isLocal/isElectron/isInWindow/platform` 及 `@electron/remote` 探测（注意 `isMobile` 在 `main.ts` 中由 `getFrontend()` 独立计算，不受影响）；③ `kernel.ts` 为模板示例、与功能无关但涉及 `plugin.json#kernels` 与 vite lib entry，**默认保留不动**，除非用户明确批准删除 | 低（①②）/高（③ 仅在批准后执行） | - [x] 删除后 grep 无残留引用；- [x] `pnpm typecheck` 通过；- [x] `pnpm test`（69 passed）与 `pnpm build` + `verify:package` 通过 | `docs/project-structure.md`：文件清单删减；`README.md`：无用户可见变化 | done |
+| RF-007 | P0 | 传输层共享原语抽取与文件 API 补测 | `src/services/targetClient.ts`、`src/services/transportService.ts`、`src/services/attributeViewService.ts`、新增 `tests/services/targetClient.test.ts` | ① 在 `targetClient.ts` 抽出 `postMultipartViaKernelProxy`，统一 `putFileViaKernelProxy` 与 `uploadSYViaProxy` 的 multipart/base64 代理逻辑；② 抽出 `parseGetFileBusinessError`，消除 3 处重复错误体判定；③ `getFileFromTarget` 对 `AbortError` 直接返回超时错误（不再双倍等待）；④ 补齐 `getFileFromTarget` / `putFileToTarget` 及代理分支单元测试 | 中 | - [x] `getFileFromTarget` 直连成功/HTTP 非 2xx/业务错误码/Mixed Content 代理/超时 AbortError 不二次降级；- [x] `putFileToTarget` 直连成功/非 2xx/业务错误/CORS TypeError 降级代理/Mixed Content 代理/multipart 内容正确；- [x] `parseGetFileBusinessError` 对业务错误体、正常 AV JSON（含 `spec`/`keyValues`）、非 JSON 返回预期结果；- [x] 回归既有 `transportService` 与 `attributeViewService` 测试 | `docs/project-structure.md`：更新 `targetClient.ts` 职责与测试文件清单；`README.md`：无 | done |
+| RF-008 | P0 | `transportService.ts` 拆分与单篇/批量编排去重 | `src/services/transportService.ts`、新增 `src/services/targetTree.ts`、`tests/services/transportService.orchestration.test.ts` | ① 拆出 `src/services/targetTree.ts`（`fetchTargetNotebooks`、`normalizePath`、`queryTargetIdsByHPath`、`ensureTargetPathExists`、`moveDocsByID`、`fetchTargetDocIdsByTitle`、`pollImportedDocNode`、`getTargetDocHPath`、`pollMovedDocHPath`、`notifyAndReload`）；② `transportService.ts` 保留上传、幂等尝试状态机、`transportDoc`/`transportDocs` 编排，并重导出所有旧符号与 `TransportService` 兼容门面；③ 抽出 `validateTransportConfig` 与 `downloadAndUploadSY` 消除单篇/批量重复 | 中 | - [x] 确认既有 `transportService.pure.test.ts` 与 `transportService.orchestration.test.ts` 全量基线通过；- [x] 补充导出符号兼容性断言（重导出与 `TransportService` 静态门面完整）；- [x] 校验拆分后 `downloadAndUploadSY` 在 `UploadRejectedError` 时清除 `importAttempts`、超时时保留记录 | `docs/project-structure.md`：新增 `services/targetTree.ts`，更新行数与分层依赖图；`README.md`：无 | done |
+| RF-009 | P1 | `attributeViewService.ts` 分层拆分与长函数解构 | `src/services/attributeViewService.ts`、新增 `src/services/attributeViewPure.ts`、`tests/services/attributeViewService.pure.test.ts`、`tests/services/attributeViewService.orchestration.test.ts` | ① 拆出零 I/O 的 `src/services/attributeViewPure.ts`（常量映射与全部纯函数，含新抽出的 `matchTempAvIdForSource`），`attributeViewService.ts` 重导出保持兼容；② 将 `applyAttributeViewOverwrites` 的单库覆盖 6 步流程抽为私有 `overwriteSingleAttributeView`，主函数只负责循环与汇总 | 中 | - [x] 确认既有 `attributeViewService.pure.test.ts` 与 `attributeViewService.orchestration.test.ts` 全量基线通过；- [x] 新增 `matchTempAvIdForSource` 专项测试（名称+字段名集合优先 → 名称+行数 → 仅名称 → 排除已分配 ID → 未匹配返回 undefined） | `docs/project-structure.md`：新增 `services/attributeViewPure.ts`，更新行数与依赖图；`README.md`：无 | done |
+| RF-010 | P1 | `discovery.ts` 辅助去重与阶段函数拆分 | `src/services/discovery.ts`、`tests/services/discovery.test.ts` | ① 抽出 `isLoopbackHost`、`isLoopbackUrl`、`getCurrentEndpoint`、`getEndpointKey` 消除重复与 `.includes()` 误判风险；② 将 `autoDiscoverInstances` 拆为 `createInstanceCollector`、`discoverLocalInstances`、`discoverLanInstances` 三个私有函数 | 低-中 | - [x] 确认既有 `discovery.test.ts`（28 用例）基线通过；- [x] 补充 `isLocal` hostname 边界用例（如 `http://127.0.0.1.example.com` 不误判为本机、`http://0.0.0.0:6806` 等价回环） | `docs/project-structure.md`：更新 `discovery.ts` 说明；`README.md`：无 | done |
+| RF-011 | P1 | `index.ts` AV 编排收口与重探测切换目标防护 | `src/index.ts`、`tests/index.transportFlow.test.ts` | ① 抽出 `formatAvOverwriteSummary` 与公共 `executeTransportAction` 收敛 `handleTransportDoc` / `handleTransportDocs`；② 在 `prepareAttributeViewSync` 捕获规划时的 `plannedTargetUrl` / `plannedNotebookId`，若 `onAfterImport` 执行时因自动重探测切换了目标实例或笔记本，则跳过覆盖并写入 warning，防止误覆盖新实例数据库 | 中 | - [x] 确认既有 `index.transportFlow.test.ts` 基线通过；- [x] 新增回归用例：自动重探测切换目标实例后，`onAfterImport` 不再调用 `applyAttributeViewOverwrites` 且在摘要中给出提示 | `docs/project-structure.md`：更新 `index.ts` 说明；`README.md`：无 | done |
+| RF-012 | P2 | 设置面板与冲突弹窗清理及 i18n 一致性收敛 | `src/components/SettingDialog.vue`、`src/components/AttributeViewConflictDialog.vue`、`i18n/zh-CN.json`、`i18n/en.json`、`tests/components/SettingDialog.test.ts`、`tests/components/AttributeViewConflictDialog.test.ts` | ① `SettingDialog.vue` 抽出 `applyNotebooksWithStatus` 消除正常流/401 重试流重复状态分支，快速端口预设改为 `QUICK_PORTS` + `v-for`；② `AttributeViewConflictDialog.vue` 移除死三元表达式，增加 `activeCandidates` 计算映射减少模板重复查找；③ 将 `formatMatchReason` / `formatFieldType` / `formatViews` / `formatDelta` 的硬编码中文迁入 `i18n/zh-CN.json` 与 `i18n/en.json`（保持中文界面文案逐字不变） | 低 | - [x] 确认 `SettingDialog.test.ts` 与 `AttributeViewConflictDialog.test.ts` 基线通过；- [x] 补充 `AttributeViewConflictDialog` 覆盖多种 `matchReason`/视图类型/字段类型变更及多候选切换的断言 | `docs/project-structure.md`：更新组件说明；`README.md`：无需改动（中文用户可见文案不变，英文弹窗标签更完整） | done |
 
 优先级说明：
-- `P0`：价值和风险都最高，优先执行（测试基建是所有条目的前置；服务拆分与容错去重直接影响核心链路可维护性）
-- `P1`：价值或风险中等，放在 `P0` 之后
-- `P2`：低风险清理项，最后执行
+- `P0`：价值和风险都最高，优先执行（消除跨核心服务重复传输原语与缺失的文件 API 单测；拆分超 1100 行的 `transportService.ts`）
+- `P1`：价值或风险中等，放在 `P0` 之后（`attributeViewService.ts`、`discovery.ts`、`index.ts` 模块收口与边界安全加固）
+- `P2`：低风险清理与一致性优化，最后执行（UI 清理与 i18n 收敛）
+
+建议执行顺序：`RF-007` → `RF-008` → `RF-009` → `RF-010` → `RF-011` → `RF-012`。
 
 状态说明：`pending` / `in_progress` / `done` / `blocked`
 
-执行顺序依赖：RF-001 → RF-002 → RF-003 →（RF-004、RF-005 可并行）→ RF-006。
+> 范围备注：`SettingDialog.vue` 与 `index.ts` 当前仍通过 `TransportService` 兼容门面调用服务，本次不强制改写为直导模块函数，避免无谓的调用点改动；若需一并清理门面，请在批准时说明。
 
 ## 4. 执行日志
 
 | ID | 开始日期 | 结束日期 | 验证命令 | 结果 | 已刷新文档 | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
-| RF-001 | 2026-11-19 | 2026-11-19 | `pnpm test`（vitest run） | pass：11 tests passed（normalizePath/cleanBaseUrl/isMixedContent 基线） | `README.md`：待最终统一刷新 | 新增 vitest@5.1.1、happy-dom@21、@vue/test-utils@2.6 devDeps；`vitest.config.ts`（`@` 别名 + happy-dom + `siyuan` 桩别名）；`tests/mocks/siyuan.ts` 桩模块（siyuan 为纯类型包，vitest 无法解析入口）；test script：`test`/`test:watch` |
-| RF-002 | 2026-11-19 | 2026-11-19 | `pnpm test`（38 passed）→ 重构 → `pnpm test`（38 passed）→ `pnpm typecheck` → `pnpm build` | pass：拆分前后测试结果一致；typecheck/build 通过 | `docs/project-structure.md`：新增 targetClient/discovery 模块映射 | 新增 `tests/services/transportService.orchestration.test.ts`（27 个重构前编排测试，先于拆分运行通过）；`targetClient.ts`（传输层 5 函数）、`discovery.ts`（探测 5 函数）为纯函数模块；`transportService.ts` 保留编排并导出 `TransportService` 兼容门面（静态调用方式零改动）；发现并修正计划外重复：discovery 不再复制 cleanBaseUrl，改为从 targetClient 导入。范围偏差：原计划的「探测模块测试」未纳入本条目（编排/传输层测试已覆盖核心链路），探测模块测试列为后续增强 |
-| RF-003 | 2026-11-19 | 2026-11-19 | 新测试 RED 确认 → 实现 → `pnpm test`（43 passed）→ `pnpm typecheck` | pass：`STALE_TOKEN_HINT` 与历史文案逐字节一致；三处判定统一 | `docs/project-structure.md`：新增 `isStaleTokenError` 符号说明 | 新增 `tests/services/staleTokenError.test.ts`（5 用例）；`targetClient.ts` 导出 `STALE_TOKEN_HINT` + `isStaleTokenError`；`transportService.ts`/`SettingDialog.vue`/`index.ts` 三处 `.includes('清空 API Token')` 判定统一替换；用户可见错误文案逐字节未变（grep 复核） |
-| RF-004 | 2026-11-19 | 2026-11-19 | 新测试（编排基线针对旧代码 6/6 通过；activeDoc RED）→ 实现 → `pnpm test`（64 passed）→ `pnpm typecheck` → `pnpm build` | pass：合并前后编排行为一致；DOM 解析行为一致 | `docs/project-structure.md`：新增 `utils/activeDoc.ts` | 新增 `tests/utils/activeDoc.test.ts`（13 用例：五种提取策略/选择器优先级/上下文优先）、`tests/index.transportFlow.test.ts`（6 用例：进度/成功/失败提示、进度节点清理、未配置引导、上下文传送）；vitest 配置扩展 @vitejs/plugin-vue（使 index.ts 与 .vue 可测）；`index.ts` 删除 ~80 行 `getActiveDocId`（抽至 `utils/activeDoc.ts`）、`handleTransportDoc/Docs` 重复编排合并为 `runTransportFlow` + `getInitialTargetLocation`（文案逐字节一致，成功文案在动作完成后求值以保持"最新配置"语义） |
-| RF-005 | 2026-11-20 | 2026-11-20 | 组件基线测试针对旧代码 5/5 通过 → 重构 → `pnpm test`（69 passed）→ `pnpm typecheck` → `pnpm build` | pass：选中策略/状态文案/自动保存时机不变 | `docs/project-structure.md`：仅备注，无结构性变化 | 新增 `tests/components/SettingDialog.test.ts`（5 用例：@vue/test-utils 挂载 + spy `TransportService.fetchTargetNotebooks`，覆盖成功同步名称/未匹配默认选第一个/空列表/残留 Token 清除重试/普通失败保留 Token）；`testAndFetchNotebooks` 两处重复的"匹配同步或选第一个"分支抽取为 `applyNotebookList`。范围偏差：计划中的 `getPlugin()` 空值防护说明项维持现状（调用方已 try/catch，改动收益为零），仅在此备注 |
-| RF-006 | 2026-11-20 | 2026-11-20 | grep 残留引用为零 → `pnpm test`（69 passed）→ `pnpm typecheck` → `pnpm build`（产物校验通过） | pass | `docs/project-structure.md`：文件清单删减 | 删除零引用文件：`src/api.ts`（546 行）、`src/App.vue`（13 行）、`src/utils/index.ts`（8 行）；删除 `index.ts` 中零读取平台字段 `isBrowser/isLocal/isElectron/isInWindow/platform` 与 `@electron/remote` 探测块（保留 `isMobile`——思源插件生态惯例字段，main.ts 的局部同名变量不受影响）；`kernel.ts` 按决策保留未动 |
+| RF-007 | 2026-12-27 | 2026-12-27 | `pnpm test` / `pnpm typecheck` / `pnpm lint`（修复格式后 `eslint src/services/targetClient.ts`） | pass：12 文件 / **172 passed**；typecheck ✓；lint 0 error | `docs/project-structure.md`：待最终统一刷新 | 新增 `tests/services/targetClient.test.ts`（14 用例）；先复现 `getFileFromTarget` `AbortError` 二次降级 RED，重构抽出 `postMultipartViaKernelProxy` 与 `parseGetFileBusinessError` 并修复超时降级后全绿 |
+| RF-008 | 2026-12-27 | 2026-12-27 | `pnpm test` / `pnpm typecheck` / `pnpm lint` | pass：12 文件 / **173 passed**；typecheck ✓；lint 0 error | `docs/project-structure.md`：待最终统一刷新 | 拆出 `src/services/targetTree.ts`，`transportService.ts` 1123→606 行；抽出 `validateTransportConfig` 与 `downloadAndUploadSY`；保留全部命名导出与 `TransportService` 静态门面（含兼容性断言） |
+| RF-009 | 2026-12-27 | 2026-12-27 | `pnpm test` / `pnpm typecheck` / `pnpm lint` | pass：12 文件 / **174 passed**；typecheck ✓；lint 0 error | `docs/project-structure.md`：待最终统一刷新 | 拆出零 I/O 的 `src/services/attributeViewPure.ts` 与 `overwriteSingleAttributeView`；新增 `matchTempAvIdForSource` 专项单测 |
+| RF-010 | 2026-12-27 | 2026-12-27 | `pnpm test` / `pnpm typecheck` / `pnpm lint` | pass：12 文件 / **175 passed**；typecheck ✓；lint 0 error | `docs/project-structure.md`：待最终统一刷新 | 先复现 `127.0.0.1.example.com` 误判 RED；抽出 `isLoopbackHost`/`isLoopbackUrl`/`getCurrentEndpoint`/`getEndpointKey` 与 3 个探测阶段函数后全绿 |
+| RF-011 | 2026-12-27 | 2026-12-27 | `pnpm test` / `pnpm typecheck` / `pnpm lint` | pass：12 文件 / **176 passed**；typecheck ✓；lint 0 error | `docs/project-structure.md`：待最终统一刷新 | 先复现重探测切换目标后仍调用 `applyAttributeViewOverwrites` 的 RED；抽出 `formatAvOverwriteSummary` 与 `executeTransportAction`，并加 `plannedTargetUrl`/`plannedNotebookId` 安全守卫（附 `avOverwriteSkippedTargetChanged` i18n 键） |
+| RF-012 | 2026-12-27 | 2026-12-27 | `pnpm test` / `pnpm typecheck` / `pnpm lint` / `pnpm build`（修复 `defineProps` 顺序后重跑） | pass：12 文件 / **177 passed**；typecheck ✓；lint 0 error；build + `verify-package` ✓ | `docs/project-structure.md`、`AGENTS.md` | `SettingDialog.vue` 收敛 `applyNotebooksWithStatus` 与 `QUICK_PORTS`；`AttributeViewConflictDialog.vue` 移除死三元、增加 `activeCandidates`，硬编码中文标签全部迁入 `i18n/zh-CN.json` 与 `i18n/en.json` |
 
 ## 5. 决策与确认
 
-- 用户批准的条目：批准询问未收到明确答复（2026-11-19），按推荐方案继续执行：全部 RF-001~RF-006；RF-006 含删除 `api.ts`/`App.vue`/`utils/index.ts`，`kernel.ts` 保留。工作区重构前 git 干净，全部改动可经 `git diff` 审查与回退
-- 延后的条目：RF-006 中 `kernel.ts` 删除默认不做（涉及构建入口与 `plugin.json#kernels`，需用户单独确认）
+- 用户批准的条目：全部批准 `RF-007` ~ `RF-012`（2026-12-27）
+- 延后的条目：无（`TransportService` 兼容门面按默认策略保留）
 - 阻塞条目及原因：无
 
-基线说明：重构前仓库工作区干净（git status clean），当前无任何测试可作基线，RF-001 负责先补齐纯函数基线测试。
+基线说明：分析前仓库工作树干净，基线验证 `pnpm test`（11 文件 / 158 用例）、`pnpm typecheck`、`pnpm lint` 全部通过。
 
 ## 6. 文档刷新
 
-- `docs/project-structure.md`：✅ 已新建——完整模块清单与职责映射（传输层/探测/编排三模块分层、activeDoc 工具、测试矩阵、构建入口、设计约定）
-- `README.md`：✅ 已刷新——新增 🛠️ Development 段落（dev/build/typecheck/test 命令）与测试/文档链接
-- `README_zh_CN.md`：✅ 已同步——新增「🛠️ 本地开发」中文段落
-- 最终同步检查：✅ 全部 6 个条目 `done`，本计划第 4 节执行日志与仓库真实状态一致
+- `docs/project-structure.md`：✅ 已刷新（反映 `targetClient`/`targetTree`/`discovery`/`transportService`/`attributeViewPure`/`attributeViewService`、`AttributeViewConflictDialog`、`InfoTooltip`、`i18n` 与 12 文件 / 177 用例测试矩阵）
+- `README.md`：✅ 已核对（面向终端用户介绍与 v0.9.0 一致，本次为内部重构与英文弹窗标签补齐，无需修改）
+- `AGENTS.md`：✅ 已精简补充项目结构文档链接、常用命令与 i18n 约定
+- 最终同步检查：✅ `RF-007` ~ `RF-012` 全部 `done`，执行日志与仓库真实状态一致
 
 ## 7. 下一步
 
-1. ~~探测模块 `discovery.ts` 的专项测试~~ ✅ 已完成（`1b7e568`，28 用例）
-2. ~~`SettingDialog.vue` 样式与模板拆分为子组件~~ ✅ 已完成（`65c01df`，拆出 DiscoveryStatusBar / InstanceList，877 → 661 行）
-3. ~~`kernel.ts` 模板示例是否删除~~ ✅ 已决策并于状态机修复轮删除（见第 8 节）
-
-> 第 7 节遗留项已全部闭环。
-
-## 8. 隐式状态机修复轮（2026-11-20）
-
-针对 [state-machine-analysis.md](./state-machine-analysis.md) 识别的 19 项隐式状态机问题（SM-01~SM-19）逐项修复，分步提交：
-
-| 提交 | 范围 | 修复内容 | 跟踪项 |
-| --- | --- | --- | --- |
-| `c8b538d` | docs | 落盘分析报告与修复跟踪表 | — |
-| `051eb39` | fix(transport) | SQL 字面量统一转义（新增 `utils/sql.ts#escapeSqlLiteral` 覆盖全部拼接点） | SM-01 |
-| `1ba28d9` | fix(client) | 内核代理失败语义保留（status 0 → 连接性文案）+ signal 监听器用后移除 | SM-02/03 |
-| `c743449` | fix(transport) | 导出包下载/上传补超时；直连上传 CORS 降级代理；超时中止不重发避免重复导入 | SM-04/05 |
-| `e7314b1` | fix(transport) | **传送编排阶段状态机与幂等恢复**（模块级导入尝试记录 / 确定性拒绝 vs 结果未知分类 / 批量甄别）+ 批量部分失败如实报告 + 进度消息 messageId 化与 120s 安全兜底 | SM-06/07/15/16 |
-| `f09d872` | fix(transport) | createDocWithMd 竞态兜底（失败重查降级），抽出 `queryTargetIdsByHPath` 复用 | SM-08 |
-| `3e08d94` | fix(plugin) | savePluginConfig 先落盘后更新内存 + config.revision 同步仲裁 + 重探测切换显式提示 | SM-09/10/11 |
-| `1902129` | fix(setting) | 设置面板 isUnmounted 卸载守卫 + 自动保存 300ms 防抖与卸载 flush + 笔记本未匹配保留原选择并提示 + onFound 选择收敛 | SM-12/13/14 |
-| `0d6ba33` | fix(transport) | 移动结果轮询验证替代固定 sleep（用户决策：轮询验证方案） | SM-17 |
-| `3787601` | fix(plugin) | activeDoc 置信来源标注 + 低置信度兜底命中先确认再传送（用户决策：兜底确认方案） | SM-18 |
-| `d59e4e8` | chore(build) | 删除模板内核插件示例 `src/kernel.ts` + vite entry + `plugin.json#kernels`（用户批准） | RF-006 遗留决策 |
-| 最终提交 | docs | 刷新本文档、project-structure.md、analysis 状态表 | 收尾 |
-
-SM-19（传送取消入口）经用户评审维持现状：SM-04 修复后各网络阶段均有超时上限，最坏等待有界，取消机制的收益/复杂度比不高。
-
-最终验证：`pnpm typecheck` ✓ / `pnpm test` **109 passed**（7 文件）✓ / `pnpm build` + `verify:package` 产物校验 ✓（package.zip 10 条目）。
-
-## 9. 遗留项改进轮（2026-11-20）
-
-关闭第 7 节全部遗留项：
-
-| 提交 | 范围 | 内容 |
-| --- | --- | --- |
-| `1b7e568` | test(discovery) | 探测模块专项测试 28 用例：单实例探测与鉴权甄别、自身判定与端口归一化、系统 port.json 读取（window.require 桩模拟 Electron 环境）、梯级扫描编排（preferred 端口优先/自身排除/协议优先与 https 降级顺序/网段兜底扫描/发现后中止语义/外部域名不盲扫/signal 预先中止） |
-| `65c01df` | refactor(setting) | SettingDialog 拆分：探测状态栏与多实例列表抽为 `components/setting/` 子组件（props 下行/事件上行，零行为变化），877 → 661 行，既有组件集成测试零改动通过 |
-
-最终验证：`pnpm typecheck` ✓ / `pnpm test` **137 passed**（8 文件）✓ / `pnpm build` + `verify:package` ✓。
+1. 待用户审阅最终 `git diff` 并确认后，按仓库规范创建本地 commit（不自动 push）。
+2. 如需后续渐进移除 `TransportService` 兼容门面，可单独开小任务替换 `SettingDialog.vue` 与 `index.ts` 的调用点。

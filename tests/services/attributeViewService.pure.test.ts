@@ -9,6 +9,7 @@ import {
   extractAvIdsFromKramdown,
   isValidAvId,
   matchAttributeViewCandidates,
+  matchTempAvIdForSource,
   replaceAvIdInKramdown,
   rewriteAvJsonId,
   summarizeAttributeView,
@@ -247,5 +248,88 @@ describe('attributeViewService pure functions', () => {
     expect(rewritten.id).toBe(ID_2)
     expect(rewritten.name).toBe('保留名称')
     expect(rewritten.spec).toBe(1)
+  })
+
+  it('matches temp AV IDs by name+fields > name+rowCount > name and skips already used IDs', () => {
+    const source = summarizeAttributeView({
+      id: ID_1,
+      name: '清单',
+      keyValues: [
+        {
+          key: {
+            id: 'k1',
+            name: '名称',
+            type: 'block',
+          },
+          values: [{}, {}],
+        },
+        {
+          key: {
+            id: 'k2',
+            name: '状态',
+            type: 'select',
+          },
+          values: [],
+        },
+      ],
+      views: [],
+    })
+
+    const byNameAndFields = summarizeAttributeView({
+      id: ID_2,
+      name: '清单',
+      keyValues: [
+        {
+          key: {
+            id: 'k2',
+            name: '状态',
+            type: 'select',
+          },
+          values: [],
+        },
+        {
+          key: {
+            id: 'k1',
+            name: '名称',
+            type: 'block',
+          },
+          values: [{}],
+        },
+      ],
+      views: [],
+    })
+
+    const byNameAndRows = summarizeAttributeView({
+      id: ID_3,
+      name: '清单',
+      keyValues: [
+        {
+          key: {
+            id: 'k1',
+            name: '标题',
+            type: 'block',
+          },
+          values: [{}, {}],
+        },
+      ],
+      views: [],
+    })
+
+    const tempMap = new Map([
+      [ID_3, {
+        raw: '{}',
+        summary: byNameAndRows,
+      }],
+      [ID_2, {
+        raw: '{}',
+        summary: byNameAndFields,
+      }],
+    ])
+    const used = new Set<string>()
+
+    expect(matchTempAvIdForSource(source, tempMap, used)).toBe(ID_2)
+    expect(matchTempAvIdForSource(source, tempMap, used)).toBe(ID_3)
+    expect(matchTempAvIdForSource(source, tempMap, used)).toBeUndefined()
+    expect(matchTempAvIdForSource(undefined, tempMap, used)).toBeUndefined()
   })
 })

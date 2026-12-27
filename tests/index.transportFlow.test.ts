@@ -14,6 +14,8 @@ import {
   it,
   vi,
 } from 'vitest'
+import * as mainModule from '@/main'
+import * as attributeViewService from '@/services/attributeViewService'
 import { TransportService } from '@/services/transportService'
 
 // 插件入口依赖 `siyuan` 宿主模块：Plugin 基类、Dialog、showMessage 等均为宿主提供
@@ -779,6 +781,96 @@ describe('配置治理与自动重探测（SM-09/SM-10/SM-11）', () => {
       checkSpy.mockRestore()
       discoverSpy.mockRestore()
       notebooksSpy.mockRestore()
+    }
+  })
+
+  it('prepareAttributeViewSync：重探测切换目标实例后跳过旧 targetAvId 覆盖并给出提示（RF-011）', async () => {
+    const plugin = await makePlugin(makeConfig({
+      autoDetect: true,
+      targetUrl: 'http://127.0.0.1:6806',
+      targetNotebookId: 'nb1',
+    }))
+
+    const collectSpy = vi.spyOn(attributeViewService, 'collectDocAttributeViewIds').mockResolvedValue({
+      directAvIds: ['20240101120000-src0001'],
+      allAvIds: ['20240101120000-src0001'],
+      rawJsonMap: new Map(),
+      summaryMap: new Map([
+        ['20240101120000-src0001', {
+          id: '20240101120000-src0001',
+          name: '清单',
+          fields: [],
+          views: [],
+          rowCount: 1,
+          relationAvIds: [],
+        }],
+      ]),
+      encryptedRestricted: false,
+    })
+    const detectSpy = vi.spyOn(attributeViewService, 'detectAttributeViewConflicts').mockResolvedValue([
+      {
+        sourceAvId: '20240101120000-src0001',
+        source: {
+          id: '20240101120000-src0001',
+          name: '清单',
+          fields: [],
+          views: [],
+          rowCount: 1,
+          relationAvIds: [],
+        },
+        candidates: [{
+          target: {
+            id: '20240102120000-tgt0002',
+            name: '清单',
+            fields: [],
+            views: [],
+            rowCount: 1,
+            relationAvIds: [],
+          },
+          matchReason: 'name',
+          diff: {
+            addedFields: [],
+            removedFields: [],
+            changedFields: [],
+            rowCountDelta: 0,
+            viewCountDelta: 0,
+          },
+        }],
+        isDirect: true,
+      },
+    ])
+    const dialogSpy = vi.spyOn(mainModule, 'openAttributeViewConflictDialog').mockResolvedValue({
+      '20240101120000-src0001': {
+        action: 'overwrite',
+        targetAvId: '20240102120000-tgt0002',
+      },
+    })
+    const applySpy = vi.spyOn(attributeViewService, 'applyAttributeViewOverwrites').mockResolvedValue({
+      overwrittenCount: 1,
+      copiedCount: 0,
+      backupPaths: [],
+      warnings: [],
+    })
+
+    try {
+      const avPlan = await (plugin as any).prepareAttributeViewSync(['doc1'])
+      expect(avPlan.cancelled).toBe(false)
+      expect(typeof avPlan.onAfterImport).toBe('function')
+
+      // 模拟自动重探测切换了目标实例
+      plugin.config = {
+        ...plugin.config,
+        targetUrl: 'http://127.0.0.1:9999',
+      }
+      await avPlan.onAfterImport(['imported1'])
+
+      expect(applySpy).not.toHaveBeenCalled()
+      expect(avPlan.getSummarySuffix()).toContain('目标实例或笔记本已变更')
+    } finally {
+      collectSpy.mockRestore()
+      detectSpy.mockRestore()
+      dialogSpy.mockRestore()
+      applySpy.mockRestore()
     }
   })
 })

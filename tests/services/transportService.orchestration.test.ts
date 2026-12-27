@@ -9,6 +9,7 @@ import {
   it,
   vi,
 } from 'vitest'
+import * as transportServiceModule from '@/services/transportService'
 import {
   resetImportAttempts,
   TransportService,
@@ -1228,5 +1229,55 @@ describe('transportService 目标路径创建竞态（TOCTOU 兜底）', () => {
     await expect(
       TransportService.transportDoc('doc1', 'T1', makeConfig({ targetPath: '/传送目录' })),
     ).rejects.toThrow('无法连接至目标实例 (http://127.0.0.1:6806)')
+  })
+})
+
+describe('transportService 公开导出与兼容门面（RF-008）', () => {
+  it('保持所有命名导出与 TransportService 静态门面方法完整', () => {
+    const expectedModuleExports = [
+      'resetImportAttempts',
+      'cleanBaseUrl',
+      'createHeaders',
+      'isMixedContent',
+      'isStaleTokenError',
+      'STALE_TOKEN_HINT',
+      'postToTarget',
+      'getFileFromTarget',
+      'putFileToTarget',
+      'fetchTargetNotebooks',
+      'normalizePath',
+      'ensureTargetPathExists',
+      'moveDocsByID',
+      'transportDoc',
+      'transportDocs',
+      'checkIsSiyuanInstance',
+      'getLocalSiyuanPortsFromSystem',
+      'isCurrentInstance',
+      'autoDiscoverInstances',
+    ] as const
+    for (const name of expectedModuleExports) {
+      expect(transportServiceModule[name]).toBeDefined()
+    }
+
+    const expectedStaticMethods = [
+      'escapeSqlLiteral',
+      'resetImportAttempts',
+      'cleanBaseUrl',
+      'isMixedContent',
+      'postToTarget',
+      'fetchTargetNotebooks',
+      'normalizePath',
+      'ensureTargetPathExists',
+      'moveDocsByID',
+      'transportDoc',
+      'transportDocs',
+      'checkIsSiyuanInstance',
+      'getLocalSiyuanPortsFromSystem',
+      'isCurrentInstance',
+      'autoDiscoverInstances',
+    ] as const
+    for (const name of expectedStaticMethods) {
+      expect(typeof TransportService[name]).toBe('function')
+    }
   })
 })

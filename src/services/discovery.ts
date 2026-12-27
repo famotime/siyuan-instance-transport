@@ -13,6 +13,63 @@ import {
   postToTarget,
 } from '@/services/targetClient'
 
+const DEFAULT_LOCAL_PORTS = [6806, 6807, 6808, 6517, 6518, 6809]
+const LAN_PORTS = [6806, 6517]
+const LAN_BATCH_SIZE = 20
+const PRIVATE_IP_PATTERN = /^(?:192\.168\.\d+|10\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+)\.\d+$/
+
+/**
+ * 判断主机名是否为本机回环地址
+ */
+function isLoopbackHost(hostname: string): boolean {
+  const host = (hostname || '').toLowerCase()
+  return host === '127.0.0.1' || host === 'localhost' || host === '0.0.0.0'
+}
+
+/**
+ * 基于 URL 解析精确判断目标地址是否指向本机（避免 `127.0.0.1.example.com` 等子串误判）
+ */
+function isLoopbackUrl(url: string): boolean {
+  try {
+    return isLoopbackHost(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 读取当前宿主页面的主机名、归一化端口与 HTTPS 状态
+ */
+function getCurrentEndpoint(): { host: string, port: number, isHttps: boolean } {
+  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:'
+  const port = typeof window !== 'undefined' && window.location.port
+    ? Number(window.location.port)
+    : (isHttps ? 443 : 80)
+  const host = (typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1').toLowerCase()
+  return {
+    host,
+    port,
+    isHttps,
+  }
+}
+
+/**
+ * 生成标准化的 Host:Port 端点去重键（避免同一实例同时支持 http/https 被重复记录）
+ */
+function getEndpointKey(url: string): string {
+  try {
+    const u = new URL(url)
+    let host = (u.hostname || '').toLowerCase()
+    if (host === 'localhost' || host === '0.0.0.0') {
+      host = '127.0.0.1'
+    }
+    const port = u.port || (u.protocol === 'https:' ? '443' : '80')
+    return `${host}:${port}`
+  } catch {
+    return url
+  }
+}
+
 /**
  * 探测指定地址是否为思源笔记实例
  * @param url 待探测的目标 BaseURL
@@ -41,7 +98,7 @@ export async function checkIsSiyuanInstance(
       const json = res.data
       // 情况 1：成功获取思源版本号
       if (json.code === 0 && typeof json.data === 'string') {
-        const isLocal = cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost')
+        const isLocal = isLoopbackUrl(cleanUrl)
         let needToken = false
 
         // 进一步轻量级探测该实例是否强制需要 Token
@@ -77,7 +134,7 @@ export async function checkIsSiyuanInstance(
         return {
           url: cleanUrl,
           needToken: true,
-          isLocal: cleanUrl.includes('127.0.0.1') || cleanUrl.includes('localhost'),
+          isLocal: isLoopbackUrl(cleanUrl),
         }
       }
     }
@@ -164,25 +221,159 @@ export function isCurrentInstance(url: string): boolean {
     const parsed = new URL(url)
     const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
     const host = parsed.hostname.toLowerCase()
-
-    const currentPort = window.location.port
-      ? Number(window.location.port)
-      : (window.location.protocol === 'https:' ? 443 : 80)
-    const currentHost = (window.location.hostname || '127.0.0.1').toLowerCase()
-
-    const isLocal = (h: string) => h === '127.0.0.1' || h === 'localhost' || h === '0.0.0.0'
+    const current = getCurrentEndpoint()
 
     // 若当前与目标均为本机回环地址，且端口一致，则为自身
-    if (isLocal(currentHost) && isLocal(host) && port === currentPort) {
+    if (isLoopbackHost(current.host) && isLoopbackHost(host) && port === current.port) {
       return true
     }
     // 若主机名完全一致（例如局域网 IP 一致）且端口一致，则为自身
-    if (host === currentHost && port === currentPort) {
+    if (host === current.host && port === current.port) {
       return true
     }
     return false
   } catch {
     return false
+  }
+}
+
+/**
+ * 创建带去重与 HTTPS 原地升级语义的实例收集器
+ */
+function createInstanceCollector(
+  isHttpsPage: boolean,
+  onFound?: (item: DiscoveredInstance) => void,
+): { discoveredList: DiscoveredInstance[], addInstance: (item: DiscoveredInstance) => void } {
+  const discoveredList: DiscoveredInstance[] = []
+  const endpointMap = new Map<string, DiscoveredInstance>()
+
+  const addInstance = (item: DiscoveredInstance) => {
+    if (isCurrentInstance(item.url)) {
+      return
+    }
+
+    const key = getEndpointKey(item.url)
+    const existing = endpointMap.get(key)
+
+    if (!existing) {
+      endpointMap.set(key, item)
+      discoveredList.push(item)
+      onFound?.(item)
+      return
+    }
+
+    // 同一 Host:Port 已存在实例：若当前页面为 HTTPS 且新探测结果为 https，就地升级已有条目
+    const isExistingHttps = /^https:\/\//i.test(existing.url)
+    const isItemHttps = /^https:\/\//i.test(item.url)
+    if (isHttpsPage && !isExistingHttps && isItemHttps) {
+      existing.url = item.url
+      existing.version = item.version || existing.version
+      existing.needToken = item.needToken
+      existing.isLocal = item.isLocal
+    }
+  }
+
+  return {
+    discoveredList,
+    addInstance,
+  }
+}
+
+/**
+ * 梯级 1：本机端口探测（系统 port.json 动态端口 + 常用固定端口 + 已配置历史端口）
+ */
+async function discoverLocalInstances(
+  current: { host: string, port: number, isHttps: boolean },
+  addInstance: (item: DiscoveredInstance) => void,
+  signal?: AbortSignal,
+  preferredUrl?: string,
+): Promise<void> {
+  const detectedSystemPorts = getLocalSiyuanPortsFromSystem()
+
+  let preferredPort: number | null = null
+  if (preferredUrl) {
+    try {
+      const pUrl = new URL(preferredUrl)
+      if (isLoopbackHost(pUrl.hostname) && pUrl.port) {
+        preferredPort = Number(pUrl.port)
+      }
+    } catch {}
+  }
+
+  const allCandidatePorts = [
+    ...(preferredPort ? [preferredPort] : []),
+    ...detectedSystemPorts,
+    ...DEFAULT_LOCAL_PORTS,
+  ]
+
+  const candidateLocalPorts = Array.from(new Set(allCandidatePorts)).filter((port) => {
+    if (isLoopbackHost(current.host) && port === current.port) {
+      return false
+    }
+    return port > 0 && port < 65536
+  })
+
+  const primaryProtocol = current.isHttps ? 'https' : 'http'
+  const fallbackProtocol = current.isHttps ? 'http' : 'https'
+
+  await Promise.all(candidateLocalPorts.map(async (port) => {
+    const primaryRes = await checkIsSiyuanInstance(`${primaryProtocol}://127.0.0.1:${port}`, 400, signal)
+    if (primaryRes && !signal?.aborted) {
+      addInstance(primaryRes)
+      return
+    }
+    if (signal?.aborted) return
+
+    const fallbackRes = await checkIsSiyuanInstance(`${fallbackProtocol}://127.0.0.1:${port}`, 400, signal)
+    if (fallbackRes && !signal?.aborted) {
+      addInstance(fallbackRes)
+    }
+  }))
+}
+
+/**
+ * 梯级 2：同局域网网段分批扫描（外部域名访问时不盲扫私网网段）
+ */
+async function discoverLanInstances(
+  currentHost: string,
+  addInstance: (item: DiscoveredInstance) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const candidateSubnets: string[] = []
+  if (PRIVATE_IP_PATTERN.test(currentHost)) {
+    candidateSubnets.push(currentHost.substring(0, currentHost.lastIndexOf('.') + 1))
+  } else if (isLoopbackHost(currentHost)) {
+    candidateSubnets.push('192.168.1.', '192.168.0.')
+  }
+
+  const ipSuffixes = Array.from({ length: 253 }, (_, i) => i + 2)
+
+  for (const subnet of candidateSubnets) {
+    if (signal?.aborted) return
+
+    for (let b = 0; b < ipSuffixes.length; b += LAN_BATCH_SIZE) {
+      if (signal?.aborted) return
+
+      const currentBatch = ipSuffixes.slice(b, b + LAN_BATCH_SIZE)
+      const batchTasks: Promise<void>[] = []
+
+      for (const suffix of currentBatch) {
+        const ip = `${subnet}${suffix}`
+        if (ip === currentHost) continue
+
+        for (const port of LAN_PORTS) {
+          batchTasks.push(
+            checkIsSiyuanInstance(`http://${ip}:${port}`, 400, signal).then((res) => {
+              if (res && !signal?.aborted) {
+                addInstance(res)
+              }
+            }),
+          )
+        }
+      }
+
+      await Promise.all(batchTasks)
+    }
   }
 }
 
@@ -197,159 +388,15 @@ export async function autoDiscoverInstances(
   onFound?: (item: DiscoveredInstance) => void,
   preferredUrl?: string,
 ): Promise<DiscoveredInstance[]> {
-  const discoveredList: DiscoveredInstance[] = []
-  // 采用 Map 按照标准化的 Host:Port 端点去重，避免同一实例因同时支持 http/https 被重复记录为多个实例
-  const endpointMap = new Map<string, DiscoveredInstance>()
+  const current = getCurrentEndpoint()
+  const {
+    discoveredList,
+    addInstance,
+  } = createInstanceCollector(current.isHttps, onFound)
 
-  const getEndpointKey = (url: string): string => {
-    try {
-      const u = new URL(url)
-      let host = (u.hostname || '').toLowerCase()
-      if (host === 'localhost' || host === '0.0.0.0') {
-        host = '127.0.0.1'
-      }
-      const port = u.port || (u.protocol === 'https:' ? '443' : '80')
-      return `${host}:${port}`
-    } catch {
-      return url
-    }
-  }
-
-  const currentPort = window.location.port
-    ? Number(window.location.port)
-    : (window.location.protocol === 'https:' ? 443 : 80)
-  const currentHost = (window.location.hostname || '127.0.0.1').toLowerCase()
-  const isLocal = (h: string) => h === '127.0.0.1' || h === 'localhost' || h === '0.0.0.0'
-  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:'
-
-  const addInstance = (item: DiscoveredInstance) => {
-    if (isCurrentInstance(item.url)) {
-      return
-    }
-
-    const key = getEndpointKey(item.url)
-    const existing = endpointMap.get(key)
-
-    if (!existing) {
-      endpointMap.set(key, item)
-      discoveredList.push(item)
-      if (onFound) {
-        onFound(item)
-      }
-    } else {
-      // 同一 Host:Port 已存在实例：若当前页面为 HTTPS 且新探测结果为 https，就地优化升级已有条目为 https 协议
-      const isExistingHttps = /^https:\/\//i.test(existing.url)
-      const isItemHttps = /^https:\/\//i.test(item.url)
-
-      if (isHttpsPage && !isExistingHttps && isItemHttps) {
-        existing.url = item.url
-        existing.version = item.version || existing.version
-        existing.needToken = item.needToken
-        existing.isLocal = item.isLocal
-      }
-    }
-  }
-
-  // 梯级 1：本机端口探测（融合思源桌面端系统记录的动态端口 + 常用固定端口 + 已配置历史端口）
-  const detectedSystemPorts = getLocalSiyuanPortsFromSystem()
-  const defaultLocalPorts = [6806, 6807, 6808, 6517, 6518, 6809]
-
-  let preferredPort: number | null = null
-  if (preferredUrl) {
-    try {
-      const pUrl = new URL(preferredUrl)
-      if (isLocal((pUrl.hostname || '').toLowerCase()) && pUrl.port) {
-        preferredPort = Number(pUrl.port)
-      }
-    } catch {}
-  }
-
-  const allCandidatePorts = [
-    ...(preferredPort ? [preferredPort] : []),
-    ...detectedSystemPorts,
-    ...defaultLocalPorts,
-  ]
-
-  const candidateLocalPorts = Array.from(new Set(allCandidatePorts)).filter((port) => {
-    // 若当前在 localhost/127.0.0.1 且端口相同，则排除自身
-    if (isLocal(currentHost) && port === currentPort) {
-      return false
-    }
-    return port > 0 && port < 65536
-  })
-
-  const localChecks = candidateLocalPorts.map(async (port) => {
-    // 优先探测与当前页面环境契合的协议（HTTPS 页面优先探测 https，反之优先探测 http）
-    const primaryProtocol = isHttpsPage ? 'https' : 'http'
-    const fallbackProtocol = isHttpsPage ? 'http' : 'https'
-
-    const primaryRes = await checkIsSiyuanInstance(`${primaryProtocol}://127.0.0.1:${port}`, 400, signal)
-    if (primaryRes && !signal?.aborted) {
-      addInstance(primaryRes)
-      return // 首选协议探测成功，无需再探测备选协议，避免同一实例产生冗余请求与重复项
-    }
-
-    if (signal?.aborted) return
-
-    const fallbackRes = await checkIsSiyuanInstance(`${fallbackProtocol}://127.0.0.1:${port}`, 400, signal)
-    if (fallbackRes && !signal?.aborted) {
-      addInstance(fallbackRes)
-    }
-  })
-
-  await Promise.all(localChecks)
-
+  await discoverLocalInstances(current, addInstance, signal, preferredUrl)
   if (signal?.aborted) return discoveredList
 
-  // 梯级 2：同局域网网段探测
-  const candidateSubnets: string[] = []
-  const isPrivateIp = /^(?:192\.168\.\d+|10\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+)\.\d+$/.test(currentHost)
-  if (isPrivateIp) {
-    const subnetPrefix = currentHost.substring(0, currentHost.lastIndexOf('.') + 1)
-    candidateSubnets.push(subnetPrefix)
-  } else if (isLocal(currentHost)) {
-    // 仅在本机开发环境（localhost/127.0.0.1）时，兜底常见家庭局域网网段；
-    // 若当前通过外部域名访问，不盲扫 192.168 网段，避免发起海量无效请求
-    candidateSubnets.push('192.168.1.', '192.168.0.')
-  }
-
-  const lanPorts = [6806, 6517]
-
-  for (const subnet of candidateSubnets) {
-    if (signal?.aborted) return discoveredList
-
-    // 生成候选 IP（优先检测 2~254）
-    const ipSuffixes: number[] = []
-    for (let i = 2; i <= 254; i++) {
-      ipSuffixes.push(i)
-    }
-
-    // 分批并发探测，避免瞬间占用过多网络连接与代理队列
-    const batchSize = 20
-    for (let b = 0; b < ipSuffixes.length; b += batchSize) {
-      if (signal?.aborted) return discoveredList
-
-      const currentBatch = ipSuffixes.slice(b, b + batchSize)
-      const batchTasks: Promise<void>[] = []
-
-      for (const suffix of currentBatch) {
-        const ip = `${subnet}${suffix}`
-        if (ip === currentHost) continue
-
-        for (const port of lanPorts) {
-          batchTasks.push(
-            checkIsSiyuanInstance(`http://${ip}:${port}`, 400, signal).then((res) => {
-              if (res && !signal?.aborted) {
-                addInstance(res)
-              }
-            }),
-          )
-        }
-      }
-
-      await Promise.all(batchTasks)
-    }
-  }
-
+  await discoverLanInstances(current.host, addInstance, signal)
   return discoveredList
 }

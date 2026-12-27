@@ -169,4 +169,92 @@ describe('attributeViewConflictDialog', () => {
       },
     })
   })
+
+  it('switches active candidate and formats matchReason, views, field type changes, and row deltas', async () => {
+    const conflict = makeConflict({
+      candidates: [
+        {
+          target: {
+            id: '20240102120000-tgt0002',
+            name: '阅读清单',
+            fields: [{
+              id: 'k2',
+              name: '评分',
+              type: 'text',
+            }],
+            views: [{
+              id: 'v1',
+              name: '表格',
+              type: 'table',
+            }],
+            rowCount: 8,
+            relationAvIds: [],
+            hPath: '/阅读A',
+          },
+          matchReason: 'id_and_name',
+          diff: {
+            addedFields: [],
+            removedFields: ['旧列'],
+            changedFields: [{
+              name: '评分',
+              sourceType: 'number',
+              targetType: 'text',
+            }],
+            rowCountDelta: -3,
+            viewCountDelta: 0,
+          },
+        },
+        {
+          target: {
+            id: '20240103120000-tgt0003',
+            name: '阅读清单',
+            fields: [],
+            views: [{
+              id: 'v2',
+              name: '看板',
+              type: 'kanban',
+            }],
+            rowCount: 5,
+            relationAvIds: [],
+            hPath: '/阅读B',
+          },
+          matchReason: 'id',
+          diff: {
+            addedFields: [],
+            removedFields: [],
+            changedFields: [],
+            rowCountDelta: 0,
+            viewCountDelta: 0,
+          },
+        },
+      ],
+    })
+
+    const onConfirm = vi.fn()
+    const wrapper = mount(AttributeViewConflictDialog, {
+      props: {
+        conflicts: [conflict],
+        onConfirm,
+        onCancel: vi.fn(),
+      },
+    })
+
+    expect(wrapper.text()).toContain('ID 与名称相同')
+    expect(wrapper.text()).toContain('1 个（表格）')
+    expect(wrapper.text()).toContain('源端少 3 行')
+    expect(wrapper.text()).toContain('- 目标独有：旧列')
+    expect(wrapper.text()).toContain('~ 类型变更：评分（文本 → 数字）')
+
+    await wrapper.find('select').setValue('20240103120000-tgt0003')
+    expect(wrapper.text()).toContain('ID 相同')
+    expect(wrapper.text()).toContain('1 个（看板）')
+
+    await wrapper.findAll('button').find((b) => b.text() === '覆盖并发送')!.trigger('click')
+    expect(onConfirm).toHaveBeenCalledWith({
+      '20240101120000-src0001': {
+        action: 'overwrite',
+        targetAvId: '20240103120000-tgt0003',
+      },
+    })
+  })
 })

@@ -57,25 +57,13 @@
             >
               <span class="quick-label">{{ t('settingQuickFill') }}</span>
               <button
+                v-for="port in QUICK_PORTS"
+                :key="port"
                 type="button"
                 class="b3-button b3-button--cancel quick-btn"
-                @click="form.targetUrl = 'http://127.0.0.1:3158'"
+                @click="form.targetUrl = `http://127.0.0.1:${port}`"
               >
-                3158
-              </button>
-              <button
-                type="button"
-                class="b3-button b3-button--cancel quick-btn"
-                @click="form.targetUrl = 'http://127.0.0.1:6806'"
-              >
-                6806
-              </button>
-              <button
-                type="button"
-                class="b3-button b3-button--cancel quick-btn"
-                @click="form.targetUrl = 'http://127.0.0.1:6517'"
-              >
-                6517
+                {{ port }}
               </button>
             </div>
 
@@ -262,6 +250,8 @@ let isUnmounted = false
 
 /** 自动保存防抖间隔：逐键输入不再逐字符写盘与污染插件运行时配置 */
 const AUTO_SAVE_DEBOUNCE_MS = 300
+/** 手动模式下常用的快速填充端口 */
+const QUICK_PORTS = [3158, 6806, 6517] as const
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
 
 const cancelPendingSave = () => {
@@ -327,6 +317,23 @@ const applyNotebookList = (list: TargetNotebook[]): 'synced' | 'kept' | 'selecte
   return 'kept'
 }
 
+// 应用拉取到的笔记本列表并更新状态栏文案（正常流与残留 Token 重试流共用）
+const applyNotebooksWithStatus = (list: TargetNotebook[], isStaleRetry: boolean) => {
+  if (list.length === 0) {
+    statusMsg.value = isStaleRetry ? t('statusStaleTokenNoNotebook') : t('statusConnectedNoNotebook')
+    statusType.value = 'error'
+    return
+  }
+  const applyResult = applyNotebookList(list)
+  if (applyResult === 'kept') {
+    statusMsg.value = t(isStaleRetry ? 'statusStaleTokenKept' : 'statusConnectedKept', { count: list.length })
+    statusType.value = 'info'
+  } else {
+    statusMsg.value = t(isStaleRetry ? 'statusStaleTokenConnected' : 'statusConnected', { count: list.length })
+    statusType.value = 'success'
+  }
+}
+
 // 测试连接并刷新笔记本列表
 const testAndFetchNotebooks = async () => {
   if (isUnmounted || testing.value) return
@@ -337,19 +344,7 @@ const testAndFetchNotebooks = async () => {
   try {
     const list = await TransportService.fetchTargetNotebooks(form.targetUrl, form.apiToken)
     if (isUnmounted) return
-    if (list.length > 0) {
-      const applyResult = applyNotebookList(list)
-      if (applyResult === 'kept') {
-        statusMsg.value = t('statusConnectedKept', { count: list.length })
-        statusType.value = 'info'
-      } else {
-        statusMsg.value = t('statusConnected', { count: list.length })
-        statusType.value = 'success'
-      }
-    } else {
-      statusMsg.value = t('statusConnectedNoNotebook')
-      statusType.value = 'error'
-    }
+    applyNotebooksWithStatus(list, false)
   } catch (err: any) {
     // 智能容错：若目标实例未开启鉴权却因携带了旧 Token 导致 401，自动清除残留 Token 并自动重试一次
     if (form.apiToken && isStaleTokenError(err)) {
@@ -357,20 +352,7 @@ const testAndFetchNotebooks = async () => {
       try {
         const retryList = await TransportService.fetchTargetNotebooks(form.targetUrl, '')
         if (isUnmounted) return
-        if (retryList.length === 0) {
-          // 重试连接成功但无打开笔记本：如实提示，避免落入下方"连接失败"误报
-          statusMsg.value = t('statusStaleTokenNoNotebook')
-          statusType.value = 'error'
-          return
-        }
-        const applyResult = applyNotebookList(retryList)
-        if (applyResult === 'kept') {
-          statusMsg.value = t('statusStaleTokenKept', { count: retryList.length })
-          statusType.value = 'info'
-        } else {
-          statusMsg.value = t('statusStaleTokenConnected', { count: retryList.length })
-          statusType.value = 'success'
-        }
+        applyNotebooksWithStatus(retryList, true)
         return
       } catch {
         // 重试失败则继续抛出原始错误
