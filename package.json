@@ -1,6 +1,6 @@
 {
   "name": "siyuan-instance-transport",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "type": "module",
   "description": "One-click transport documents between SiYuan instances",
   "author": "Quincy Zou",
