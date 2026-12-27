@@ -54,7 +54,6 @@
   "settingAutoReloadTreeDesc": "传送完毕后自动触发目标实例的文件树重载",
   "settingRemoteNotify": "目标实例弹出接收提示",
   "settingRemoteNotifyDesc": "传送完毕后在目标实例弹出已接收文档的通知气泡",
-  "settingAutoSaveTip": "💡 修改配置后将自动保存",
   "statusConnecting": "正在连接目标实例...",
   "statusConnectedKept": "✓ 连接成功！已检测到 {count} 个可用笔记本，但未找到原选中的笔记本，请重新选择目标笔记本",
   "statusConnected": "✓ 连接成功！已检测到 {count} 个可用笔记本",

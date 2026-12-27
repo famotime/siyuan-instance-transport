@@ -326,3 +326,45 @@ describe('settingDialog 探测生命周期（SM-12）', () => {
     discoverSpy.mockRestore()
   })
 })
+
+describe('settingDialog 说明文字改为 tooltip 与移除自动保存提示', () => {
+  it('不再渲染 .b3-label__text 与底部自动保存提示，6 个表单项均渲染 tooltip 触发图标', async () => {
+    const wrapper = mount(SettingDialog, { props: { initialConfig: makeConfig() } })
+    await flushPromises()
+
+    expect(wrapper.findAll('.b3-label__text')).toHaveLength(0)
+    expect(wrapper.find('.auto-save-tip').exists()).toBe(false)
+    expect(wrapper.findAll('.info-tooltip-trigger')).toHaveLength(6)
+  })
+
+  it('悬停/离开 tooltip 触发图标时通过 Teleport 在 body 渲染和销毁说明浮层', async () => {
+    const wrapper = mount(SettingDialog, { props: { initialConfig: makeConfig() } })
+    await flushPromises()
+
+    const triggers = wrapper.findAll('.info-tooltip-trigger')
+    expect(triggers[0].attributes('aria-label')).toBe('自定义目标实例显示名称')
+
+    await triggers[0].trigger('mouseenter')
+    await flushPromises()
+    let popup = document.body.querySelector('.info-tooltip-popup')
+    expect(popup).not.toBeNull()
+    expect(popup!.textContent?.trim()).toBe('自定义目标实例显示名称')
+
+    await triggers[0].trigger('mouseleave')
+    await flushPromises()
+    popup = document.body.querySelector('.info-tooltip-popup')
+    expect(popup).toBeNull()
+  })
+
+  it('目标实例地址 tooltip 文案随 autoDetect 状态切换', async () => {
+    const wrapper = mount(SettingDialog, { props: { initialConfig: makeConfig({ autoDetect: false }) } })
+    await flushPromises()
+
+    const urlTrigger = wrapper.findAll('.info-tooltip-trigger')[1]
+    expect(urlTrigger.attributes('aria-label')).toBe('目标思源实例监听的 HTTP 地址')
+
+    ;(wrapper.vm as any).form.autoDetect = true
+    await flushPromises()
+    expect(urlTrigger.attributes('aria-label')).toBe('已开启自动探测，可从发现的实例中选择发送目标')
+  })
+})

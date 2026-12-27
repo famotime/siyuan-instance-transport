@@ -3,10 +3,10 @@
     <div class="setting-content-body">
       <div class="setting-group">
         <!-- 实例名称 -->
-        <label class="fn__flex b3-label">
-          <div class="fn__flex-1">
+        <label class="fn__flex b3-label setting-row setting-row--center">
+          <div class="fn__flex-1 setting-label-wrap">
             <span class="setting-title">{{ t('settingTargetName') }}</span>
-            <div class="b3-label__text">{{ t('settingTargetNameDesc') }}</div>
+            <InfoTooltip :text="t('settingTargetNameDesc')" />
           </div>
           <span class="fn__space"></span>
           <input
@@ -19,12 +19,10 @@
         </label>
 
         <!-- 目标实例地址 -->
-        <div class="fn__flex b3-label">
-          <div class="fn__flex-1">
+        <div class="fn__flex b3-label setting-row">
+          <div class="fn__flex-1 setting-label-wrap setting-label-wrap--top">
             <span class="setting-title">{{ t('settingTargetUrl') }}</span>
-            <div class="b3-label__text">
-              {{ form.autoDetect ? t('settingTargetUrlDescAuto') : t('settingTargetUrlDescManual') }}
-            </div>
+            <InfoTooltip :text="form.autoDetect ? t('settingTargetUrlDescAuto') : t('settingTargetUrlDescManual')" />
           </div>
           <span class="fn__space"></span>
           <div class="target-url-wrapper">
@@ -102,10 +100,10 @@
         </div>
 
         <!-- API Token -->
-        <label class="fn__flex b3-label">
-          <div class="fn__flex-1">
+        <label class="fn__flex b3-label setting-row setting-row--center">
+          <div class="fn__flex-1 setting-label-wrap">
             <span class="setting-title">{{ t('settingApiToken') }}</span>
-            <div class="b3-label__text">{{ t('settingApiTokenDesc') }}</div>
+            <InfoTooltip :text="t('settingApiTokenDesc')" />
           </div>
           <span class="fn__space"></span>
           <input
@@ -118,10 +116,10 @@
         </label>
 
         <!-- 目标路径：笔记本选择与保存路径输入 -->
-        <label class="fn__flex b3-label">
-          <div class="fn__flex-1">
+        <label class="fn__flex b3-label setting-row">
+          <div class="fn__flex-1 setting-label-wrap setting-label-wrap--top">
             <span class="setting-title">{{ t('settingTargetPath') }}</span>
-            <div class="b3-label__text">{{ t('settingTargetPathDesc') }}</div>
+            <InfoTooltip :text="t('settingTargetPathDesc')" />
           </div>
           <span class="fn__space"></span>
           <div class="path-selection">
@@ -170,10 +168,10 @@
         </div>
 
         <!-- 选项开关：自动重载目标端文件树 -->
-        <label class="fn__flex b3-label">
-          <div class="fn__flex-1">
+        <label class="fn__flex b3-label setting-row setting-row--center">
+          <div class="fn__flex-1 setting-label-wrap">
             <span class="setting-title">{{ t('settingAutoReloadTree') }}</span>
-            <div class="b3-label__text">{{ t('settingAutoReloadTreeDesc') }}</div>
+            <InfoTooltip :text="t('settingAutoReloadTreeDesc')" />
           </div>
           <span class="fn__space"></span>
           <input
@@ -184,10 +182,10 @@
         </label>
 
         <!-- 选项开关：目标端推送气泡 -->
-        <label class="fn__flex b3-label">
-          <div class="fn__flex-1">
+        <label class="fn__flex b3-label setting-row setting-row--center">
+          <div class="fn__flex-1 setting-label-wrap">
             <span class="setting-title">{{ t('settingRemoteNotify') }}</span>
-            <div class="b3-label__text">{{ t('settingRemoteNotifyDesc') }}</div>
+            <InfoTooltip :text="t('settingRemoteNotifyDesc')" />
           </div>
           <span class="fn__space"></span>
           <input
@@ -196,11 +194,6 @@
             class="b3-switch fn__flex-center"
           />
         </label>
-
-        <!-- 底部自动保存提醒 -->
-        <div class="auto-save-tip">
-          <span>{{ t('settingAutoSaveTip') }}</span>
-        </div>
       </div>
     </div>
   </div>
@@ -220,6 +213,7 @@ import {
   watch,
 } from 'vue'
 import DiscoveryStatusBar from '@/components/setting/DiscoveryStatusBar.vue'
+import InfoTooltip from '@/components/setting/InfoTooltip.vue'
 import InstanceList from '@/components/setting/InstanceList.vue'
 import { getPlugin } from '@/main'
 import {
@@ -568,6 +562,21 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
+.setting-row--center {
+  align-items: center;
+}
+
+.setting-label-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+
+  &--top {
+    padding-top: 4px;
+  }
+}
+
 .setting-title {
   font-weight: 500;
   color: var(--b3-theme-on-surface);
@@ -682,13 +691,5 @@ onBeforeUnmount(() => {
     background-color: var(--b3-card-error-background, rgba(220, 53, 69, 0.12));
     color: var(--b3-card-error-color, var(--b3-theme-on-surface));
   }
-}
-
-.auto-save-tip {
-  display: flex;
-  justify-content: flex-end;
-  font-size: 12px;
-  color: var(--b3-theme-on-surface-light);
-  padding-top: 8px;
 }
 </style>

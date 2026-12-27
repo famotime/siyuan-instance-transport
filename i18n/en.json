@@ -54,7 +54,6 @@
   "settingAutoReloadTreeDesc": "Automatically reloads the target instance's filetree when done",
   "settingRemoteNotify": "Show arrival notification on target",
   "settingRemoteNotifyDesc": "Displays a notification bubble on the target instance upon arrival",
-  "settingAutoSaveTip": "💡 Changes are saved automatically",
   "statusConnecting": "Connecting to target instance...",
   "statusConnectedKept": "✓ Connected! Found {count} notebook(s), but the previously selected notebook was not found. Please select another.",
   "statusConnected": "✓ Connected! Found {count} available notebook(s).",
